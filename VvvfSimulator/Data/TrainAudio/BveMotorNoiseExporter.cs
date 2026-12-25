@@ -89,6 +89,7 @@ namespace VvvfSimulator.Data.TrainAudio
                 foreach (string target in new[] { "BVE5", "BVE6" })
                 {
                     string targetRoot = Path.Combine(fullRoot, target);
+                    Directory.CreateDirectory(targetRoot);
                     string motorDir = Path.Combine(targetRoot, "MotorNoise");
                     if (trainData.GearSound.Count > 0)
                         File.Copy(Path.Combine(staging, "Run0.wav"), Path.Combine(targetRoot, "Run0.wav"), true);
