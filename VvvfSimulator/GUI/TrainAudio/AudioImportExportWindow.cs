@@ -11,15 +11,11 @@ using VvvfSimulator.Data.TrainAudio;
 namespace VvvfSimulator.GUI.TrainAudio
 {
     /// <summary>
-    /// Imports a running-sound WAV, proposes editable gear harmonics, and exports
-    /// BVE5/BVE6 motor-noise tables.
+    /// Imports and analyzes a running-sound WAV and proposes editable gear harmonics.
     /// </summary>
     public sealed class AudioImportExportWindow : Window
     {
         private readonly TextBox referenceHz = Field("50");
-        private readonly TextBox wheelDiameter = Field("0.86");
-        private readonly TextBox gearRatio = Field("6.0");
-        private readonly TextBox polePairs;
         private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
         private AudioImportAnalysis.AudioInfo? analysis;
 
@@ -27,13 +23,12 @@ namespace VvvfSimulator.GUI.TrainAudio
         {
             Owner = owner;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Title = "走行音 WAV 解析 / BVE5・BVE6 出力";
+            Title = "走行音 WAV 解析";
             Width = 760;
             Height = 560;
             MinWidth = 640;
             MinHeight = 440;
             Background = SystemColors.WindowBrush;
-            polePairs = Field(Data.TrainAudio.Manager.Current.MotorSpec.Np.ToString(CultureInfo.InvariantCulture));
 
             var root = new DockPanel { Margin = new Thickness(16) };
             var intro = new TextBlock
@@ -48,12 +43,9 @@ namespace VvvfSimulator.GUI.TrainAudio
             var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             var apply = new Button { Content = "ギア高調波候補を設定へ反映", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
             apply.Click += (_, _) => ApplyCandidates();
-            var export = new Button { Content = "BVE5 / BVE6 へ出力", Padding = new Thickness(12, 7, 12, 7), IsDefault = true };
-            export.Click += (_, _) => Export();
             var close = new Button { Content = "閉じる", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(8, 0, 0, 0), IsCancel = true };
             close.Click += (_, _) => Close();
             footer.Children.Add(apply);
-            footer.Children.Add(export);
             footer.Children.Add(close);
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
@@ -63,11 +55,8 @@ namespace VvvfSimulator.GUI.TrainAudio
             import.Click += (_, _) => ImportAndAnalyze();
             content.Children.Add(import);
             content.Children.Add(new Separator { Margin = new Thickness(0, 12, 0, 8) });
-            content.Children.Add(new TextBlock { Text = "解析・出力パラメーター", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
-            AddField(content, "録音に対応する基準周波数 (Hz)", referenceHz);
-            AddField(content, "車輪径 (m)", wheelDiameter);
-            AddField(content, "歯車比（モーター回転 / 車軸回転）", gearRatio);
-            AddField(content, "モーター極対数", polePairs);
+            content.Children.Add(new TextBlock { Text = "解析パラメーター", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
+            AddField(content, "ピーク候補の基準周波数 (Hz)", referenceHz);
             content.Children.Add(new Separator { Margin = new Thickness(0, 12, 0, 8) });
             status.Text = "未解析です。WAVを読み込んでください。";
             status.Margin = new Thickness(0, 4, 0, 8);
@@ -153,39 +142,5 @@ namespace VvvfSimulator.GUI.TrainAudio
             }
         }
 
-        private void Export()
-        {
-            if (analysis == null)
-            {
-                MessageBox.Show(this, "先にWAVファイルを解析してください。", "未解析", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-            var dialog = new SaveFileDialog
-            {
-                Title = "出力先フォルダー名を指定（ファイルは作成されません）",
-                FileName = "BVE_MotorNoise_Export",
-                Filter = "出力先指定 (*.*)|*.*",
-                AddExtension = false,
-                OverwritePrompt = false
-            };
-            if (dialog.ShowDialog(this) != true) return;
-            try
-            {
-                string root = dialog.FileName;
-                var options = new BveMotorNoiseExporter.ExportOptions(
-                    Number(wheelDiameter, "車輪径"),
-                    Number(gearRatio, "歯車比"),
-                    Number(polePairs, "極対数"),
-                    Number(referenceHz, "基準周波数"));
-                BveMotorNoiseExporter.Export(analysis.FilePath, root, options);
-                status.Text += $"\nBVE5 / BVE6 出力先: {root}";
-                MessageBox.Show(this, "BVE5 / BVE6 のMotorNoiseフォルダーを出力しました。Vehicle_MotorNoise_Line.txtの行を既存の車両ファイルへ統合してください。",
-                    "出力完了", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, ex.ToString(), "BVE出力エラー", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
     }
 }
