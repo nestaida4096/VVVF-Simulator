@@ -25,6 +25,8 @@ try
     int candidates = AudioImportAnalysis.ApplyGearCandidates(config, analysis, 50);
     Require(candidates > 0 && config.GearSound.Count == candidates, "gear harmonic candidate application");
     Require(config.GearSound.All(h => double.IsFinite(h.Harmonic) && h.Harmonic > 0), "finite harmonic ratios");
+    Require(config.GearSound.All(h => h.Amplitude.EndValue >= 0 && h.Amplitude.EndValue <= 0.01 &&
+        h.Amplitude.MaximumValue <= 0.01), "conservative auto gear amplitude ceiling");
 
     string output = Path.Combine(root, "export");
     BveMotorNoiseExporter.Export(wav, output,
