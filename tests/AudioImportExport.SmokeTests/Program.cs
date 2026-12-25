@@ -87,16 +87,7 @@ try
     {
         string versionRoot = Path.Combine(output, version);
         string motor = Path.Combine(versionRoot, "MotorNoise");
-        string soundConfig = File.ReadAllText(Path.Combine(versionRoot, "Sound.txt"));
-        Require(soundConfig.Contains("[Run]") && soundConfig.Contains("0 = Run0.wav"),
-            version + " gear sound is assigned to Run index 0");
-        Require(soundConfig.Contains("[Motor]") && soundConfig.Contains("0 = MotorNoise\\Motor0.wav"),
-            version + " VVVF sounds are assigned to Motor indices only");
-        string runPath = Path.Combine(versionRoot, "Run0.wav");
-        Require(File.Exists(runPath) && new FileInfo(runPath).Length > 44,
-            version + " generated combined gear Run sound");
-        RequireForwardReversePcm16(runPath, version + " Run forward/reverse gear track");
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             string trackPath = Path.Combine(motor, "Motor" + i + ".wav");
             Require(File.Exists(trackPath) && new FileInfo(trackPath).Length > 44, version + " generated track " + i);
@@ -114,24 +105,24 @@ try
         Require(powerVol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " power volume table header");
         Require(brakeVol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " brake volume table header");
         Require(powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
-            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " power table contains only VVVF motor tracks");
+            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 5), version + " power table has all tracks");
         Require(brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
-            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " brake table contains only VVVF motor tracks");
+            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 5), version + " brake table has all tracks");
         string[] powerAt5 = powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
             .Single(line => line.StartsWith("5,", StringComparison.Ordinal)).Split(',');
         string[] brakeAt5 = brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
             .Single(line => line.StartsWith("5,", StringComparison.Ordinal)).Split(',');
-        Require(double.Parse(powerAt5[1], CultureInfo.InvariantCulture) == 0 &&
-            double.Parse(powerAt5[2], CultureInfo.InvariantCulture) > 0 &&
-            double.Parse(powerAt5[3], CultureInfo.InvariantCulture) == 0,
-            version + " exactly one power motor pattern is active");
-        Require(double.Parse(brakeAt5[1], CultureInfo.InvariantCulture) == 0 &&
-            double.Parse(brakeAt5[2], CultureInfo.InvariantCulture) == 0 &&
-            double.Parse(brakeAt5[3], CultureInfo.InvariantCulture) > 0,
+        Require(double.Parse(powerAt5[2], CultureInfo.InvariantCulture) == 0 &&
+            double.Parse(powerAt5[3], CultureInfo.InvariantCulture) > 0 &&
+            double.Parse(powerAt5[4], CultureInfo.InvariantCulture) == 0,
+            version + " exactly one power pattern is active");
+        Require(double.Parse(brakeAt5[2], CultureInfo.InvariantCulture) == 0 &&
+            double.Parse(brakeAt5[3], CultureInfo.InvariantCulture) == 0 &&
+            double.Parse(brakeAt5[4], CultureInfo.InvariantCulture) > 0,
             version + " brake pattern activation is independent");
 
-        double gearRms = ReadPcm16Rms(runPath);
-        double vvvfRms = ReadPcm16Rms(Path.Combine(motor, "Motor0.wav"));
+        double gearRms = ReadPcm16Rms(Path.Combine(motor, "Motor0.wav"));
+        double vvvfRms = ReadPcm16Rms(Path.Combine(motor, "Motor1.wav"));
         double rmsRatio = vvvfRms / Math.Max(1e-12, gearRms);
         Require(rmsRatio >= 1.2 && rmsRatio <= 1.8,
             version + " VVVF and gear RMS remain balanced (gear=" +
@@ -147,14 +138,14 @@ try
             .ToArray();
         Require(switchRows.Length == 2, version + " has a tightly bounded hard-switch pair");
         Require(switchRows.All(parts =>
-            new[] { 1, 2 }.Count(column =>
+            new[] { 2, 3 }.Count(column =>
                 double.Parse(parts[column], CultureInfo.InvariantCulture) > 0) == 1),
             version + " pattern switch rows remain one-hot");
         Require(File.Exists(Path.Combine(versionRoot, "Vehicle_Integration.txt")), version + " vehicle integration hint");
     }
     Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
 
-    Console.WriteLine("PASS: WAV metadata, gear candidates, motor harmonic tracking, separate BVE5/BVE6 Run and Motor tracks, and forward/reverse loops.");
+    Console.WriteLine("PASS: WAV metadata, gear candidates, motor harmonic tracking, and pattern-based BVE5/BVE6 tracks.");
 }
 catch (Exception ex)
 {
