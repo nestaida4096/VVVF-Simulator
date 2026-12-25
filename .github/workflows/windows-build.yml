@@ -31,6 +31,36 @@ jobs:
         run: dotnet run --project tests/AudioImportExport.SmokeTests/AudioImportExport.SmokeTests.csproj --configuration Release
       - name: Publish self-contained Windows x64 application
         run: dotnet publish VvvfSimulator/VvvfSimulator.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false --output artifacts/VVVF-Simulator-win-x64
+      - name: Stage native AudioFilter dependency
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publishDir = Join-Path $PWD 'artifacts/VVVF-Simulator-win-x64'
+          $candidates = @(Get-ChildItem -Path 'AudioFilter' -Filter 'AudioFilter.dll' -Recurse -File | Where-Object { $_.FullName -match '[\\/](x64|Release)[\\/]' })
+          if ($candidates.Count -eq 0) {
+            Write-Error 'AudioFilter.dll was not produced by the x64 Release native project. Search results:'
+            Get-ChildItem -Path 'AudioFilter' -Filter '*.dll' -Recurse -File | Select-Object -ExpandProperty FullName
+            exit 1
+          }
+          $nativeDll = $candidates | Sort-Object Length -Descending | Select-Object -First 1
+          Copy-Item -LiteralPath $nativeDll.FullName -Destination (Join-Path $publishDir 'AudioFilter.dll') -Force
+          $staged = Get-Item (Join-Path $publishDir 'AudioFilter.dll')
+          if ($staged.Length -le 0) { throw 'Staged AudioFilter.dll is empty.' }
+          Write-Host "STAGED_NATIVE_DLL=$($staged.FullName)"
+          Write-Host "STAGED_NATIVE_DLL_SIZE=$($staged.Length)"
+      - name: Verify publish directory native dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publishDir = Join-Path $PWD 'artifacts/VVVF-Simulator-win-x64'
+          $required = @('VvvfSimulator.exe', 'AudioFilter.dll')
+          foreach ($name in $required) {
+            $path = Join-Path $publishDir $name
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required publish file is missing: $name" }
+            $item = Get-Item -LiteralPath $path
+            Write-Host "$name $($item.Length) bytes"
+            Get-FileHash -LiteralPath $path -Algorithm SHA256 | Format-List
+          }
       - name: Upload Windows x64 application
         uses: actions/upload-artifact@v4
         with:
