@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 
 namespace VvvfSimulator.Data.TrainAudio
 {
@@ -15,8 +16,9 @@ namespace VvvfSimulator.Data.TrainAudio
     /// </summary>
     public static class AudioImportAnalysis
     {
-        public sealed record AudioInfo(string FilePath, int SampleRate, int Channels, double DurationSeconds,
-            double Peak, double Rms, IReadOnlyList<SpectralPeak> Peaks);
+        public sealed record AudioInfo(string FilePath, int SampleRate, int Channels, int BitsPerSample,
+            string Encoding, double DurationSeconds, double Peak, double Rms, long ClippedSampleCount,
+            IReadOnlyList<SpectralPeak> Peaks);
         public sealed record SpectralPeak(double FrequencyHz, double RelativeLevel, double LevelDb);
 
         public static AudioInfo Analyze(string filePath, int maximumSeconds = 60, int maximumPeaks = 24)
@@ -24,6 +26,9 @@ namespace VvvfSimulator.Data.TrainAudio
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                 throw new FileNotFoundException("音声ファイルが見つかりません。", filePath);
 
+            using var formatReader = new WaveFileReader(filePath);
+            int bitsPerSample = formatReader.WaveFormat.BitsPerSample;
+            string encoding = formatReader.WaveFormat.Encoding.ToString();
             using var reader = new AudioFileReader(filePath);
             int sampleRate = reader.WaveFormat.SampleRate;
             int channels = reader.WaveFormat.Channels;
@@ -34,7 +39,7 @@ namespace VvvfSimulator.Data.TrainAudio
             float[] interleaved = new float[Math.Min(65536, maxFrames * channels)];
             List<float> mono = new(Math.Min(maxFrames, sampleRate * 10));
             double peak = 0, sumSquares = 0;
-            long samples = 0;
+            long samples = 0, clippedSamples = 0;
             int read;
             while (mono.Count < maxFrames &&
                    (read = reader.Read(interleaved, 0, Math.Min(interleaved.Length, (maxFrames - mono.Count) * channels))) > 0)
@@ -49,6 +54,7 @@ namespace VvvfSimulator.Data.TrainAudio
                     mono.Add((float)value);
                     double absolute = Math.Abs(value);
                     if (absolute > peak) peak = absolute;
+                    if (absolute >= 0.999) clippedSamples++;
                     sumSquares += value * value;
                     samples++;
                 }
@@ -58,8 +64,8 @@ namespace VvvfSimulator.Data.TrainAudio
                 throw new InvalidDataException("解析に必要な音声データが不足しています（2048サンプル未満）。");
 
             var peaks = FindPeaks(mono, sampleRate, maximumPeaks);
-            return new AudioInfo(Path.GetFullPath(filePath), sampleRate, channels,
-                (double)samples / sampleRate, peak, Math.Sqrt(sumSquares / Math.Max(1, samples)), peaks);
+            return new AudioInfo(Path.GetFullPath(filePath), sampleRate, channels, bitsPerSample, encoding,
+                (double)samples / sampleRate, peak, Math.Sqrt(sumSquares / Math.Max(1, samples)), clippedSamples, peaks);
         }
 
         private static IReadOnlyList<SpectralPeak> FindPeaks(List<float> samples, int sampleRate, int maximumPeaks)
@@ -231,6 +237,54 @@ namespace VvvfSimulator.Data.TrainAudio
                     "Volume is 0 at standstill and 1 above standstill; refine the table against an in-simulator recording.\r\n" +
                     "The BVE5/BVE6 folders use the Bvets Motor Noise Table 1.00 format. Validate in the target simulator before distribution.\r\n",
                     new UTF8Encoding(false));
+                ValidateExport(audioDir);
+            }
+
+            File.WriteAllText(Path.Combine(destinationRoot, "manifest.json"),
+                JsonSerializer.Serialize(new
+                {
+                    schemaVersion = 1,
+                    generatedUtc = DateTime.UtcNow,
+                    sourceWav = Path.GetFileName(sourceWav),
+                    calibration = options,
+                    targetFormats = new[] { "BVE5", "BVE6" },
+                    notes = new[]
+                    {
+                        "Gear ratios and pole-pair values are user calibration inputs; they are not inferred from a single spectrum.",
+                        "The current exporter creates one full-band sample track and a linear speed-to-pitch curve.",
+                        "BVE5/BVE6 simulator-side loading has not yet been exercised by this automated test."
+                    }
+                }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        }
+
+        private static void ValidateExport(string audioDirectory)
+        {
+            string motorFile = Path.Combine(audioDirectory, "MotorNoise.txt");
+            if (!File.Exists(motorFile) || !File.Exists(Path.Combine(audioDirectory, "Motor0.wav")))
+                throw new InvalidDataException("BVE出力にMotorNoise.txtまたはMotor0.wavがありません。");
+            string definition = File.ReadAllText(motorFile);
+            if (!definition.Contains("[Power]", StringComparison.Ordinal) ||
+                !definition.Contains("[Brake]", StringComparison.Ordinal))
+                throw new InvalidDataException("MotorNoise.txtのPower/Brakeセクションが不足しています。");
+
+            foreach (string name in new[] { "PowerFreq.csv", "PowerVol.csv", "BrakeFreq.csv", "BrakeVol.csv" })
+            {
+                string path = Path.Combine(audioDirectory, name);
+                string[] lines = File.ReadAllLines(path);
+                if (lines.Length < 3 || lines[0] != "Bvets Motor Noise Table 1.00")
+                    throw new InvalidDataException(name + " のヘッダーまたはデータ行が不正です。");
+                double previousSpeed = -1;
+                foreach (string line in lines.Skip(1))
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    string[] columns = line.Split(',');
+                    if (columns.Length != 2 ||
+                        !double.TryParse(columns[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double speed) ||
+                        !double.TryParse(columns[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                        !double.IsFinite(speed) || !double.IsFinite(value) || speed < 0 || speed <= previousSpeed)
+                        throw new InvalidDataException(name + " に不正な速度行または数値があります。");
+                    previousSpeed = speed;
+                }
             }
         }
     }
