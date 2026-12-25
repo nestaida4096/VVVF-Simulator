@@ -68,7 +68,13 @@ try
         string versionRoot = Path.Combine(output, version);
         string motor = Path.Combine(versionRoot, "MotorNoise");
         for (int i = 0; i < 3; i++)
-            Require(File.Exists(Path.Combine(motor, "Motor" + i + ".wav")), version + " generated track " + i);
+        {
+            string trackPath = Path.Combine(motor, "Motor" + i + ".wav");
+            Require(File.Exists(trackPath) && new FileInfo(trackPath).Length > 44, version + " generated track " + i);
+            using var trackStream = File.OpenRead(trackPath);
+            using var trackReader = new BinaryReader(trackStream);
+            Require(Encoding.ASCII.GetString(trackReader.ReadBytes(4)) == "RIFF", version + " WAV RIFF header " + i);
+        }
         Require(File.Exists(Path.Combine(motor, "MotorNoise.txt")), version + " motor-noise definition");
         Require(File.Exists(Path.Combine(versionRoot, "Sound.txt")), version + " motor WAV index mapping");
         string freq = File.ReadAllText(Path.Combine(motor, "PowerFreq.csv"));
@@ -81,6 +87,14 @@ try
             line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " power table has all tracks");
         Require(brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
             line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " brake table has all tracks");
+        string[] powerAt5 = powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+            .Single(line => line.StartsWith("5,", StringComparison.Ordinal)).Split(',');
+        string[] brakeAt5 = brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+            .Single(line => line.StartsWith("5,", StringComparison.Ordinal)).Split(',');
+        Require(double.Parse(powerAt5[2], CultureInfo.InvariantCulture) > 0 &&
+            double.Parse(powerAt5[3], CultureInfo.InvariantCulture) == 0, version + " power pattern activation is independent");
+        Require(double.Parse(brakeAt5[2], CultureInfo.InvariantCulture) == 0 &&
+            double.Parse(brakeAt5[3], CultureInfo.InvariantCulture) > 0, version + " brake pattern activation is independent");
         Require(File.Exists(Path.Combine(versionRoot, "Vehicle_Integration.txt")), version + " vehicle integration hint");
     }
     Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
