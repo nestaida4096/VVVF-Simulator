@@ -55,6 +55,11 @@ try
     asyncPattern.AsyncModulationData.CarrierWaveData.Constant = 1200;
     vvvf.AcceleratePattern.Add(asyncPattern);
 
+    var nextPowerPattern = asyncPattern.Clone();
+    nextPowerPattern.ControlFrequencyFrom = 5;
+    nextPowerPattern.PulseMode.PulseType = VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse.PulseTypeName.SYNC;
+    vvvf.AcceleratePattern.Add(nextPowerPattern);
+
     var syncPattern = new VvvfSimulator.Data.Vvvf.Struct.PulseControl
     {
         ControlFrequencyFrom = 0,
@@ -82,7 +87,7 @@ try
     {
         string versionRoot = Path.Combine(output, version);
         string motor = Path.Combine(versionRoot, "MotorNoise");
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             string trackPath = Path.Combine(motor, "Motor" + i + ".wav");
             Require(File.Exists(trackPath) && new FileInfo(trackPath).Length > 44, version + " generated track " + i);
@@ -99,17 +104,37 @@ try
         Require(powerVol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " power volume table header");
         Require(brakeVol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " brake volume table header");
         Require(powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
-            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " power table has all tracks");
+            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 5), version + " power table has all tracks");
         Require(brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
-            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " brake table has all tracks");
+            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 5), version + " brake table has all tracks");
         string[] powerAt5 = powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
             .Single(line => line.StartsWith("5,", StringComparison.Ordinal)).Split(',');
         string[] brakeAt5 = brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
             .Single(line => line.StartsWith("5,", StringComparison.Ordinal)).Split(',');
-        Require(double.Parse(powerAt5[2], CultureInfo.InvariantCulture) > 0 &&
-            double.Parse(powerAt5[3], CultureInfo.InvariantCulture) == 0, version + " power pattern activation is independent");
+        Require(double.Parse(powerAt5[2], CultureInfo.InvariantCulture) == 0 &&
+            double.Parse(powerAt5[3], CultureInfo.InvariantCulture) > 0 &&
+            double.Parse(powerAt5[4], CultureInfo.InvariantCulture) == 0,
+            version + " exactly one power pattern is active");
         Require(double.Parse(brakeAt5[2], CultureInfo.InvariantCulture) == 0 &&
-            double.Parse(brakeAt5[3], CultureInfo.InvariantCulture) > 0, version + " brake pattern activation is independent");
+            double.Parse(brakeAt5[3], CultureInfo.InvariantCulture) == 0 &&
+            double.Parse(brakeAt5[4], CultureInfo.InvariantCulture) > 0,
+            version + " brake pattern activation is independent");
+
+        double gearRms = ReadPcm16Rms(Path.Combine(motor, "Motor0.wav"));
+        double vvvfRms = ReadPcm16Rms(Path.Combine(motor, "Motor1.wav"));
+        Require(vvvfRms > gearRms * 5, version + " VVVF excitation is not buried by gear track");
+
+        double boundarySpeed = 5.0 * 3.6 * Math.PI * 0.86 / (6.0 * 2.0);
+        var switchRows = powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => !line.StartsWith("Bvets", StringComparison.Ordinal))
+            .Select(line => line.Split(','))
+            .Where(parts => Math.Abs(double.Parse(parts[0], CultureInfo.InvariantCulture) - boundarySpeed) < 0.00001)
+            .ToArray();
+        Require(switchRows.Length == 2, version + " has a tightly bounded hard-switch pair");
+        Require(switchRows.All(parts =>
+            new[] { 2, 3 }.Count(column =>
+                double.Parse(parts[column], CultureInfo.InvariantCulture) > 0) == 1),
+            version + " pattern switch rows remain one-hot");
         Require(File.Exists(Path.Combine(versionRoot, "Vehicle_Integration.txt")), version + " vehicle integration hint");
     }
     Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
@@ -124,6 +149,21 @@ catch (Exception ex)
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static double ReadPcm16Rms(string path)
+{
+    using var stream = File.OpenRead(path);
+    using var reader = new BinaryReader(stream);
+    stream.Position = 44;
+    long count = (stream.Length - 44) / 2;
+    double sumSquares = 0;
+    for (long i = 0; i < count; i++)
+    {
+        double sample = reader.ReadInt16() / 32768.0;
+        sumSquares += sample * sample;
+    }
+    return Math.Sqrt(sumSquares / Math.Max(1, count));
 }
 
 static void WriteMotorNoiseWav(string path, int sampleRate, double seconds)
