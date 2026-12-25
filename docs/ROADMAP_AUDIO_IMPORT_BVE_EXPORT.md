@@ -119,40 +119,29 @@ validated against BVE5 and BVE6 themselves before claiming full compatibility.
 
 ## Implementation status (2026-12-25)
 
-The first integrated implementation is on `main`:
+### WAV import and analysis
 
-- `Data/TrainAudio/AudioImportAnalysis.cs` reads WAV files, reports sample
-  rate, channel count, bit depth, encoding, duration, peak/RMS and clipped-sample
-  count, then computes averaged windowed FFT peaks.
+- `AudioImportAnalysis` reads WAV metadata and calculates averaged FFT peaks.
 - Detected peaks can be converted into editable `GearSound` harmonic candidates.
-  The user supplies the reference frequency; the analyzer does not claim to
-  infer physical gear tooth counts from audio alone.
-- `GUI/TrainAudio/AudioImportExportWindow.cs` exposes import, analysis,
-  candidate application and export from the existing Train Audio settings menu.
-- `BveMotorNoiseExporter` creates separate `BVE5` and `BVE6` folders with
-  `MotorNoise.txt`, the four standard frequency/volume CSV tables, the copied
-  `Motor0.wav`, a vehicle-file integration line, and a root manifest.
-- Export validation checks required files, table headers, finite numeric values,
-  and strictly increasing speed rows.
-- `tests/AudioImportExport.SmokeTests` creates a synthetic multi-tone WAV and
-  checks peak detection, harmonic conversion, and both export packages.
-- `.github/workflows/windows-build.yml` restores and builds the solution on a
-  Windows runner, then runs the smoke tests.
+- Automatically inferred gear amplitudes are capped at 0.01 to avoid excessive output level.
+- The WAV analysis command is a separate menu entry and does not contain BVE export controls.
+- The analyzer still treats spectral peaks as candidates; physical gear tooth counts require calibration data.
 
-### Current limitations / remaining validation
+### BVE5/BVE6 export
 
-- The current analyzer downmixes channels to mono and analyzes up to the first
-  60 seconds. It does not yet provide channel selection, trim/preview, or
-  time-varying peak tracking.
-- Peaks are spectral candidates, not a semantic classifier. Gear-mesh,
-  motor-order, inverter-tone and rolling-noise labels still require user review.
-- Applying candidates replaces the current `GearSound` list; save the YAML
-  configuration after review.
-- The exporter currently writes one full-band sample track. Its speed/pitch
-  curve uses the supplied wheel diameter, gear ratio, pole-pair count and
-  reference frequency. Volume is muted at standstill and set to 1 above
-  standstill as an initial editable baseline.
-- The BVE5/BVE6 folders use the shared BVE motor-noise table format. Actual
-  in-simulator loading and sound quality still require validation in both
-  target applications; the automated smoke test only validates package
-  structure and generated values.
+- BVE export is a separate menu command and does not use the WAV selected by the analysis window.
+- Export inputs are the active TrainAudio gear harmonics and the active VVVF `AcceleratePattern` / `BrakingPattern`.
+- One generated WAV is written for each gear harmonic and each configured power/brake pulse pattern. Asynchronous patterns are classified separately from synchronous pulse patterns.
+- Each BVE package contains `Sound.txt` with the indexed `[Motor]` WAV mappings, `MotorNoise.txt`, and the four speed-indexed tables: `PowerFreq.csv`, `PowerVol.csv`, `BrakeFreq.csv`, and `BrakeVol.csv`.
+- Gear samples are rendered as individual harmonic loops at the reference electrical frequency. VVVF samples are rendered independently by running the existing motor sound model at a fixed reference electrical frequency with one pulse pattern enabled.
+- Gear and synchronous-pattern pitch ratios follow the wheel-diameter / gear-ratio / pole-pair mapping. Asynchronous-pattern pitch ratios follow the configured carrier-frequency setting. Power tables select only `AcceleratePattern`; brake tables select only `BrakingPattern`.
+- Package validation checks WAV presence and RIFF headers, table headers, numeric values, row ordering, and matching CSV column counts.
+
+### Remaining validation and limitations
+
+- Automated smoke tests verify that separate gear, asynchronous, and synchronous-pattern WAVs are produced and that Power and Brake volume tables activate their own pattern tracks independently.
+- BVE5/BVE6 loading and audible quality have not yet been tested in the target simulators. The generated BVE6 package currently uses the BVE5 motor-noise table layout; do not claim native BVE6 compatibility until verified against BVE6 itself.
+- Free-run-only transitions are not yet represented as separate speed-table states. The current pattern selection models normal-operation thresholds.
+- The current sample rendering is a fixed-frequency reference loop; final mix balance and transition quality still require in-simulator review.
+- The WAV analyzer still lacks channel selection, trimming, preview, and time-varying spectral peak tracking.
+- GitHub Issues are disabled in this repository, so implementation tracking remains in this roadmap and commit history.
