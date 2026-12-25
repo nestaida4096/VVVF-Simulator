@@ -5,8 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
-using VvvfSimulator.Vvvf.Model;
-using static VvvfSimulator.Data.Vvvf.Struct.PulseControl;
+using static VvvfSimulator.Vvvf.Model.Struct;
+using static VvvfSimulator.VvvfSimulator.VvvfSimulator.Data.Vvvf.Struct.PulseControl;
 using static VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse;
 
 namespace VvvfSimulator.Data.TrainAudio
@@ -32,7 +32,7 @@ namespace VvvfSimulator.Data.TrainAudio
         private sealed record Track(string Label, Struct.HarmonicData? Gear,
             PulseControl? Pattern, bool IsBrake, bool IsAsync);
 
-        public static void Export(Data.Vvvf.Struct vvvfData, Struct trainData,
+        public static void Export(VvvfSimulator.Data.Vvvf.Struct vvvfData, Struct trainData,
             string destinationRoot, ExportOptions options)
         {
             if (vvvfData == null) throw new ArgumentNullException(nameof(vvvfData));
@@ -88,10 +88,10 @@ namespace VvvfSimulator.Data.TrainAudio
                         File.Copy(Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"),
                             Path.Combine(motorDir, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"), true);
 
-                    WriteTable(Path.Combine(motorDir, "PowerFreq.csv"), tracks, options, false, true);
-                    WriteTable(Path.Combine(motorDir, "PowerVol.csv"), tracks, options, false, false);
-                    WriteTable(Path.Combine(motorDir, "BrakeFreq.csv"), tracks, options, true, true);
-                    WriteTable(Path.Combine(motorDir, "BrakeVol.csv"), tracks, options, true, false);
+                    WriteTable(Path.Combine(motorDir, "PowerFreq.csv"), tracks, vvvfData, options, false, true);
+                    WriteTable(Path.Combine(motorDir, "PowerVol.csv"), tracks, vvvfData, options, false, false);
+                    WriteTable(Path.Combine(motorDir, "BrakeFreq.csv"), tracks, vvvfData, options, true, true);
+                    WriteTable(Path.Combine(motorDir, "BrakeVol.csv"), tracks, vvvfData, options, true, false);
 
                     File.WriteAllText(Path.Combine(motorDir, "MotorNoise.txt"),
                         "[Power]\r\nVolume = PowerVol.csv\r\nFrequency = PowerFreq.csv\r\n\r\n" +
@@ -158,10 +158,10 @@ namespace VvvfSimulator.Data.TrainAudio
                 amplitude * Math.Sin(2 * Math.PI * frequency * i / SampleRate));
         }
 
-        private static void RenderPatternTrack(string path, Data.Vvvf.Struct sourceVvvf,
+        private static void RenderPatternTrack(string path, VvvfSimulator.Data.Vvvf.Struct sourceVvvf,
             Struct trainData, PulseControl sourcePattern, bool isBrake, double referenceHz)
         {
-            var renderVvvf = Data.Vvvf.Manager.DeepClone(sourceVvvf);
+            var renderVvvf = VvvfSimulator.Data.Vvvf.Manager.DeepClone(sourceVvvf);
             renderVvvf.AcceleratePattern.Clear();
             renderVvvf.BrakingPattern.Clear();
             var pattern = sourcePattern.Clone();
@@ -178,7 +178,7 @@ namespace VvvfSimulator.Data.TrainAudio
             isolatedTrain.GearSound.Clear();
             isolatedTrain.HarmonicSound.Clear();
 
-            var baseFrequency = new Data.BaseFrequency.Struct
+            var baseFrequency = new VvvfSimulator.Data.BaseFrequency.Struct
             {
                 Points =
                 [
@@ -187,14 +187,14 @@ namespace VvvfSimulator.Data.TrainAudio
                 ]
             };
             var compiled = baseFrequency.GetCompiled();
-            var domain = new Domain(trainData.MotorSpec);
+            var domain = new VvvfSimulator.Vvvf.Model.Struct.Domain(trainData.MotorSpec);
             var samples = new List<float>(SampleRate / 2);
             double dt = 1.0 / SampleRate;
 
-            Data.BaseFrequency.Analyze.ForwardTime(compiled, domain, renderVvvf, dt, () =>
+            VvvfSimulator.Data.BaseFrequency.Analyze.ForwardTime(compiled, domain, renderVvvf, dt, () =>
             {
-                Data.Vvvf.Analyze.Calculate(domain, renderVvvf);
-                double sample = Generation.Audio.TrainSound.Audio.CalculateTrainSound(domain, isolatedTrain);
+                VvvfSimulator.Data.Vvvf.Analyze.Calculate(domain, renderVvvf);
+                double sample = VvvfSimulator.Generation.Audio.TrainSound.Audio.CalculateTrainSound(domain, isolatedTrain);
                 samples.Add((float)Math.Clamp(sample * 0.25, -0.95, 0.95));
                 return false;
             });
@@ -229,7 +229,7 @@ namespace VvvfSimulator.Data.TrainAudio
             }
         }
 
-        private static void WriteTable(string path, List<Track> tracks, ExportOptions options, bool brake, bool frequency)
+        private static void WriteTable(string path, List<Track> tracks, Data.Vvvf.Struct vvvfData, ExportOptions options, bool brake, bool frequency)
         {
             var output = new StringBuilder().AppendLine(TableHeader);
             int rows = (int)Math.Ceiling(options.MaximumSpeedKmh / options.SpeedStepKmh);
@@ -243,8 +243,7 @@ namespace VvvfSimulator.Data.TrainAudio
                     speed.ToString("0.###", CultureInfo.InvariantCulture)
                 };
 
-                int selected = SelectPattern(brake ? Data.Vvvf.Manager.Current.BrakingPattern :
-                    Data.Vvvf.Manager.Current.AcceleratePattern, electricalHz);
+                int selected = SelectPattern(brake ? vvvfData.BrakingPattern : vvvfData.AcceleratePattern, electricalHz);
 
                 for (int index = 0; index < tracks.Count; index++)
                 {
@@ -259,7 +258,7 @@ namespace VvvfSimulator.Data.TrainAudio
                     else
                     {
                         bool active = selected >= 0 && ReferenceEquals(
-                            (brake ? Data.Vvvf.Manager.Current.BrakingPattern : Data.Vvvf.Manager.Current.AcceleratePattern)[selected],
+                            (brake ? vvvfData.BrakingPattern : vvvfData.AcceleratePattern)[selected],
                             track.Pattern);
                         if (frequency)
                             value = track.IsAsync
@@ -309,7 +308,7 @@ namespace VvvfSimulator.Data.TrainAudio
             var carrier = pattern.AsyncModulationData.CarrierWaveData;
             return carrier.Mode switch
             {
-                Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Moving =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Moving =>
                     GetMovingValue(carrier.MovingValue, controlFrequency),
                 Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Vibrato =>
                     (GetVibratoValue(carrier.VibratoData.Highest, controlFrequency) +
@@ -338,7 +337,7 @@ namespace VvvfSimulator.Data.TrainAudio
                 : parameter.Constant;
         }
 
-        private static double GetMovingValue(Data.Vvvf.Struct.PulseControl.FunctionValue data, double current)
+        private static double GetMovingValue(VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue data, double current)
         {
             if (data.End == data.Start) return data.EndValue;
             double ratio = (current - data.Start) / (data.End - data.Start);
