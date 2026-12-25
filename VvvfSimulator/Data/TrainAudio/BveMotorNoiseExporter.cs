@@ -250,14 +250,16 @@ namespace VvvfSimulator.Data.TrainAudio
                     Track track = tracks[index];
                     double value;
                     if (track.Gear != null)
-                        value = frequency ? electricalHz / options.ReferenceFrequencyHz : GetGearAmplitude(track.Gear, electricalHz);
+                        value = frequency
+                            ? (speed <= 0 ? 1.0 : electricalHz / options.ReferenceFrequencyHz)
+                            : (speed <= 0 ? 0.0 : GetGearAmplitude(track.Gear, electricalHz));
                     else if (track.IsBrake != brake)
                         value = frequency ? 1.0 : 0.0;
                     else if (track.Pattern == null)
                         value = 0;
                     else
                     {
-                        bool active = selected >= 0 && ReferenceEquals(
+                        bool active = electricalHz > 0 && selected >= 0 && ReferenceEquals(
                             (brake ? vvvfData.BrakingPattern : vvvfData.AcceleratePattern)[selected],
                             track.Pattern);
                         if (frequency)
@@ -306,7 +308,7 @@ namespace VvvfSimulator.Data.TrainAudio
         private static double GetAsyncCarrierFrequency(PulseControl pattern, double controlFrequency)
         {
             var carrier = pattern.AsyncModulationData.CarrierWaveData;
-            return carrier.Mode switch
+            double value = carrier.Mode switch
             {
                 VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Moving =>
                     GetMovingValue(carrier.MovingValue, controlFrequency),
@@ -317,6 +319,7 @@ namespace VvvfSimulator.Data.TrainAudio
                     GetCarrierTableValue(carrier.CarrierFrequencyTable.Table, controlFrequency),
                 _ => carrier.Constant
             };
+            return double.IsFinite(value) && value > 0 ? value : 1.0;
         }
 
         private static double GetCarrierTableValue(List<VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.TableValue.Parameter> table,
@@ -341,19 +344,28 @@ namespace VvvfSimulator.Data.TrainAudio
         {
             if (data.End == data.Start) return data.EndValue;
             double ratio = (current - data.Start) / (data.End - data.Start);
-            return data.Type switch
+            switch (data.Type)
             {
-                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Proportional =>
-                    data.StartValue + (data.EndValue - data.StartValue) * ratio,
-                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Pow2_Exponential =>
-                    (Math.Pow(2, Math.Pow(ratio, data.Degree)) - 1) * (data.EndValue - data.StartValue) + data.StartValue,
-                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Sine =>
-                    Math.Sin((Math.PI / 2 - Math.Asin(data.StartValue / data.EndValue)) * ratio +
-                        Math.Asin(data.StartValue / data.EndValue)) * data.EndValue,
-                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Inv_Proportional =>
-                    data.StartValue + (data.EndValue - data.StartValue) * ratio,
-                _ => data.StartValue + (data.EndValue - data.StartValue) * ratio
-            };
+                case VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Pow2_Exponential:
+                    return (Math.Pow(2, Math.Pow(ratio, data.Degree)) - 1) *
+                        (data.EndValue - data.StartValue) + data.StartValue;
+                case VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Sine:
+                    if (data.EndValue == 0) return data.StartValue;
+                    return Math.Sin((Math.PI / 2 - Math.Asin(data.StartValue / data.EndValue)) * ratio +
+                        Math.Asin(data.StartValue / data.EndValue)) * data.EndValue;
+                case VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Inv_Proportional:
+                    if (data.StartValue == 0 || data.EndValue == 0) return data.StartValue + (data.EndValue - data.StartValue) * ratio;
+                    double inverse = (1.0 / data.StartValue) +
+                        (1.0 / data.EndValue - 1.0 / data.StartValue) * ratio;
+                    double curve = -data.CurveRate;
+                    double k = data.EndValue;
+                    double l = data.StartValue;
+                    double a = 1 / ((1 / l) - (1 / k)) * (1 / (l - curve) - 1 / (k - curve));
+                    double b = 1 / (1 - (1 / l) * k) * (1 / (l - curve) - (1 / l) * k / (k - curve));
+                    return 1 / (a * inverse + b) + curve;
+                default:
+                    return data.StartValue + (data.EndValue - data.StartValue) * ratio;
+            }
         }
 
         private static void ValidateExport(string root, int trackCount)
