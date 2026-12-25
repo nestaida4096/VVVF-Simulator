@@ -1,0 +1,401 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using VvvfSimulator.Vvvf.Model;
+using static VvvfSimulator.Data.Vvvf.Struct.PulseControl;
+using static VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse;
+
+namespace VvvfSimulator.Data.TrainAudio
+{
+    /// <summary>
+    /// Exports BVE5/6 motor-noise packages from the current VVVF patterns and
+    /// TrainAudio gear harmonics. WAV analysis/import is deliberately unrelated.
+    /// </summary>
+    public static class BveMotorNoiseExporter
+    {
+        private const string TableHeader = "Bvets Motor Noise Table 1.00";
+        private const int SampleRate = 44100;
+        private const double SampleSeconds = 0.5;
+
+        public sealed record ExportOptions(
+            double WheelDiameterMetres,
+            double GearRatio,
+            double PolePairs,
+            double ReferenceFrequencyHz,
+            double MaximumSpeedKmh = 160,
+            double SpeedStepKmh = 5);
+
+        private sealed record Track(string Label, Struct.HarmonicData? Gear,
+            PulseControl? Pattern, bool IsBrake, bool IsAsync);
+
+        public static void Export(Data.Vvvf.Struct vvvfData, Struct trainData,
+            string destinationRoot, ExportOptions options)
+        {
+            if (vvvfData == null) throw new ArgumentNullException(nameof(vvvfData));
+            if (trainData == null) throw new ArgumentNullException(nameof(trainData));
+            if (string.IsNullOrWhiteSpace(destinationRoot)) throw new ArgumentException("出力先が空です。", nameof(destinationRoot));
+            if (options == null) throw new ArgumentNullException(nameof(options));
+            if (!double.IsFinite(options.WheelDiameterMetres) || options.WheelDiameterMetres <= 0 ||
+                !double.IsFinite(options.GearRatio) || options.GearRatio <= 0 ||
+                !double.IsFinite(options.PolePairs) || options.PolePairs <= 0 ||
+                !double.IsFinite(options.ReferenceFrequencyHz) || options.ReferenceFrequencyHz <= 0 ||
+                !double.IsFinite(options.MaximumSpeedKmh) || options.MaximumSpeedKmh <= 0 ||
+                !double.IsFinite(options.SpeedStepKmh) || options.SpeedStepKmh <= 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "車両諸元・基準周波数・速度条件は正の有限値にしてください。");
+
+            var tracks = new List<Track>();
+            foreach (var gear in trainData.GearSound)
+                tracks.Add(new Track("Gear harmonic " + gear.Harmonic.ToString("0.###", CultureInfo.InvariantCulture), gear, null, false, false));
+
+            foreach (var pattern in vvvfData.AcceleratePattern)
+                tracks.Add(new Track("Power " + pattern.PulseMode.PulseType + " pattern", null, pattern, false,
+                    pattern.PulseMode.PulseType == PulseTypeName.ASYNC));
+            foreach (var pattern in vvvfData.BrakingPattern)
+                tracks.Add(new Track("Brake " + pattern.PulseMode.PulseType + " pattern", null, pattern, true,
+                    pattern.PulseMode.PulseType == PulseTypeName.ASYNC));
+
+            if (tracks.Count == 0)
+                throw new InvalidOperationException("出力対象がありません。Train Audio のGearSoundまたはVVVFの力行・回生パターンを設定してください。");
+
+            string fullRoot = Path.GetFullPath(destinationRoot);
+            Directory.CreateDirectory(fullRoot);
+            string staging = Path.Combine(fullRoot, ".bve-track-staging");
+            if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            Directory.CreateDirectory(staging);
+
+            try
+            {
+                for (int i = 0; i < tracks.Count; i++)
+                {
+                    string wav = Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav");
+                    if (tracks[i].Gear != null)
+                        RenderGearTrack(wav, tracks[i].Gear, options.ReferenceFrequencyHz);
+                    else
+                        RenderPatternTrack(wav, vvvfData, trainData, tracks[i].Pattern!, tracks[i].IsBrake, options.ReferenceFrequencyHz);
+                }
+
+                foreach (string target in new[] { "BVE5", "BVE6" })
+                {
+                    string targetRoot = Path.Combine(fullRoot, target);
+                    string motorDir = Path.Combine(targetRoot, "MotorNoise");
+                    Directory.CreateDirectory(motorDir);
+
+                    for (int i = 0; i < tracks.Count; i++)
+                        File.Copy(Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"),
+                            Path.Combine(motorDir, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"), true);
+
+                    WriteTable(Path.Combine(motorDir, "PowerFreq.csv"), tracks, options, false, true);
+                    WriteTable(Path.Combine(motorDir, "PowerVol.csv"), tracks, options, false, false);
+                    WriteTable(Path.Combine(motorDir, "BrakeFreq.csv"), tracks, options, true, true);
+                    WriteTable(Path.Combine(motorDir, "BrakeVol.csv"), tracks, options, true, false);
+
+                    File.WriteAllText(Path.Combine(motorDir, "MotorNoise.txt"),
+                        "[Power]\r\nVolume = PowerVol.csv\r\nFrequency = PowerFreq.csv\r\n\r\n" +
+                        "[Brake]\r\nVolume = BrakeVol.csv\r\nFrequency = BrakeFreq.csv\r\n", new UTF8Encoding(false));
+
+                    var sound = new StringBuilder().AppendLine("[Motor]");
+                    for (int i = 0; i < tracks.Count; i++)
+                        sound.Append(i.ToString(CultureInfo.InvariantCulture)).Append(" = MotorNoise\\Motor")
+                            .Append(i.ToString(CultureInfo.InvariantCulture)).AppendLine(".wav");
+                    File.WriteAllText(Path.Combine(targetRoot, "Sound.txt"), sound.ToString(), new UTF8Encoding(false));
+
+                    File.WriteAllText(Path.Combine(targetRoot, "Vehicle_Integration.txt"),
+                        "Sound = Sound.txt\r\nMotorNoise = MotorNoise\\MotorNoise.txt\r\n" +
+                        "Merge these entries into the existing vehicle file; retain its other settings.\r\n",
+                        new UTF8Encoding(false));
+
+                    ValidateExport(targetRoot, tracks.Count);
+                    File.WriteAllText(Path.Combine(targetRoot, "README.txt"),
+                        "BVE " + target + " motor-noise export\r\n" +
+                        "MotorNoise contains one WAV per gear harmonic and per configured VVVF pulse pattern.\r\n" +
+                        "Power tables use AcceleratePattern; Brake tables use BrakingPattern.\r\n" +
+                        "The WAV samples are rendered at the configured reference electrical frequency.\r\n" +
+                        "Gear and synchronous-pattern pitch follows the electrical-frequency-to-speed mapping.\r\n" +
+                        "Asynchronous-pattern pitch follows its configured carrier frequency.\r\n" +
+                        "Review the generated tables and validate them in the target BVE version before distribution.\r\n",
+                        new UTF8Encoding(false));
+                }
+
+                File.WriteAllText(Path.Combine(fullRoot, "manifest.json"),
+                    JsonSerializer.Serialize(new
+                    {
+                        schemaVersion = 2,
+                        generatedUtc = DateTime.UtcNow,
+                        calibration = options,
+                        trackCount = tracks.Count,
+                        tracks = tracks.Select((track, index) => new
+                        {
+                            index,
+                            file = "Motor" + index.ToString(CultureInfo.InvariantCulture) + ".wav",
+                            track.Label,
+                            category = track.Gear != null ? "gear" : track.IsAsync ? "asynchronous" : "synchronous-pulse",
+                            side = track.Gear != null ? "both" : track.IsBrake ? "brake" : "power"
+                        }).ToArray(),
+                        notes = new[]
+                        {
+                            "Gear WAVs are generated from the configured TrainAudio harmonic model.",
+                            "VVVF WAVs are rendered independently from each configured acceleration/braking pulse pattern.",
+                            "The BVE speed curves use wheel diameter, gear ratio and pole-pair count.",
+                            "Free-run-only transitions and simulator-specific audio balance still require in-simulator review."
+                        }
+                    }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            }
+            finally
+            {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
+        }
+
+        private static void RenderGearTrack(string path, Struct.HarmonicData harmonic, double referenceHz)
+        {
+            double amplitude = GetGearAmplitude(harmonic, referenceHz);
+            double frequency = harmonic.Harmonic * referenceHz;
+            WritePcm16(path, SampleRate, SampleRate / 2, i =>
+                amplitude * Math.Sin(2 * Math.PI * frequency * i / SampleRate));
+        }
+
+        private static void RenderPatternTrack(string path, Data.Vvvf.Struct sourceVvvf,
+            Struct trainData, PulseControl sourcePattern, bool isBrake, double referenceHz)
+        {
+            var renderVvvf = Data.Vvvf.Manager.DeepClone(sourceVvvf);
+            renderVvvf.AcceleratePattern.Clear();
+            renderVvvf.BrakingPattern.Clear();
+            var pattern = sourcePattern.Clone();
+            pattern.ControlFrequencyFrom = 0;
+            pattern.RotateFrequencyFrom = -1;
+            pattern.RotateFrequencyBelow = -1;
+            pattern.EnableNormal = true;
+            pattern.EnableFreeRunOn = false;
+            pattern.EnableFreeRunOff = false;
+            if (isBrake) renderVvvf.BrakingPattern.Add(pattern);
+            else renderVvvf.AcceleratePattern.Add(pattern);
+
+            var isolatedTrain = trainData.Clone();
+            isolatedTrain.GearSound.Clear();
+            isolatedTrain.HarmonicSound.Clear();
+
+            var baseFrequency = new Data.BaseFrequency.Struct
+            {
+                Points =
+                [
+                    new Data.BaseFrequency.Struct.Point { Order = 0, Duration = -1, Rate = referenceHz },
+                    new Data.BaseFrequency.Struct.Point { Order = 1, Duration = SampleSeconds, Rate = 0, Brake = isBrake, PowerOn = true }
+                ]
+            };
+            var compiled = baseFrequency.GetCompiled();
+            var domain = new Domain(trainData.MotorSpec);
+            var samples = new List<float>(SampleRate / 2);
+            double dt = 1.0 / SampleRate;
+
+            Data.BaseFrequency.Analyze.ForwardTime(compiled, domain, renderVvvf, dt, () =>
+            {
+                Data.Vvvf.Analyze.Calculate(domain, renderVvvf);
+                double sample = Generation.Audio.TrainSound.Audio.CalculateTrainSound(domain, isolatedTrain);
+                samples.Add((float)Math.Clamp(sample * 0.25, -0.95, 0.95));
+                return false;
+            });
+
+            if (samples.Count < SampleRate / 4)
+                throw new InvalidDataException("VVVFパターン音声を十分な長さで生成できません: " + sourcePattern.PulseMode.PulseType);
+            WritePcm16(path, SampleRate, samples.Count, i => samples[i]);
+        }
+
+        private static void WritePcm16(string path, int sampleRate, int count, Func<int, double> sampleAt)
+        {
+            int dataBytes = checked(count * 2);
+            using var stream = File.Create(path);
+            using var writer = new BinaryWriter(stream, Encoding.ASCII, false);
+            writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+            writer.Write(36 + dataBytes);
+            writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+            writer.Write(Encoding.ASCII.GetBytes("fmt "));
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)1);
+            writer.Write(sampleRate);
+            writer.Write(sampleRate * 2);
+            writer.Write((short)2);
+            writer.Write((short)16);
+            writer.Write(Encoding.ASCII.GetBytes("data"));
+            writer.Write(dataBytes);
+            for (int i = 0; i < count; i++)
+            {
+                double value = Math.Clamp(sampleAt(i), -1, 1);
+                writer.Write((short)Math.Clamp(Math.Round(value * short.MaxValue), short.MinValue, short.MaxValue));
+            }
+        }
+
+        private static void WriteTable(string path, List<Track> tracks, ExportOptions options, bool brake, bool frequency)
+        {
+            var output = new StringBuilder().AppendLine(TableHeader);
+            int rows = (int)Math.Ceiling(options.MaximumSpeedKmh / options.SpeedStepKmh);
+            for (int row = 0; row <= rows; row++)
+            {
+                double speed = Math.Min(options.MaximumSpeedKmh, row * options.SpeedStepKmh);
+                double electricalHz = ((speed / 3.6) / (Math.PI * options.WheelDiameterMetres)) *
+                    options.GearRatio * options.PolePairs;
+                var values = new List<string>(tracks.Count + 1)
+                {
+                    speed.ToString("0.###", CultureInfo.InvariantCulture)
+                };
+
+                int selected = SelectPattern(brake ? Data.Vvvf.Manager.Current.BrakingPattern :
+                    Data.Vvvf.Manager.Current.AcceleratePattern, electricalHz);
+
+                for (int index = 0; index < tracks.Count; index++)
+                {
+                    Track track = tracks[index];
+                    double value;
+                    if (track.Gear != null)
+                        value = frequency ? electricalHz / options.ReferenceFrequencyHz : GetGearAmplitude(track.Gear, electricalHz);
+                    else if (track.IsBrake != brake)
+                        value = frequency ? 1.0 : 0.0;
+                    else if (track.Pattern == null)
+                        value = 0;
+                    else
+                    {
+                        bool active = selected >= 0 && ReferenceEquals(
+                            (brake ? Data.Vvvf.Manager.Current.BrakingPattern : Data.Vvvf.Manager.Current.AcceleratePattern)[selected],
+                            track.Pattern);
+                        if (frequency)
+                            value = track.IsAsync
+                                ? GetAsyncCarrierFrequency(track.Pattern, electricalHz) /
+                                    Math.Max(1e-9, GetAsyncCarrierFrequency(track.Pattern, options.ReferenceFrequencyHz))
+                                : electricalHz / options.ReferenceFrequencyHz;
+                        else
+                            value = active ? 1.0 : 0.0;
+                    }
+                    if (!double.IsFinite(value)) value = 0;
+                    value = frequency ? Math.Clamp(value, 0.01, 8.0) : Math.Clamp(value, 0, 1);
+                    values.Add(value.ToString("0.######", CultureInfo.InvariantCulture));
+                }
+                output.AppendLine(string.Join(",", values));
+            }
+            File.WriteAllText(path, output.ToString(), new UTF8Encoding(false));
+        }
+
+        private static int SelectPattern(List<PulseControl> patterns, double frequency)
+        {
+            var order = patterns.Select((pattern, index) => (pattern, index))
+                .OrderByDescending(x => x.pattern.ControlFrequencyFrom);
+            foreach (var item in order)
+            {
+                var pattern = item.pattern;
+                if (!pattern.EnableNormal) continue;
+                if (pattern.ControlFrequencyFrom > frequency) continue;
+                if (pattern.RotateFrequencyFrom != -1 && pattern.RotateFrequencyFrom > frequency) continue;
+                if (pattern.RotateFrequencyBelow != -1 && pattern.RotateFrequencyBelow <= frequency) continue;
+                return item.index;
+            }
+            return -1;
+        }
+
+        private static double GetGearAmplitude(Struct.HarmonicData harmonic, double baseFrequency)
+        {
+            var amplitude = harmonic.Amplitude;
+            double value = amplitude.Start == amplitude.End
+                ? amplitude.EndValue
+                : amplitude.StartValue + (amplitude.EndValue - amplitude.StartValue) /
+                    (amplitude.End - amplitude.Start) * (baseFrequency - amplitude.Start);
+            return Math.Clamp(value, amplitude.MinimumValue, amplitude.MaximumValue);
+        }
+
+        private static double GetAsyncCarrierFrequency(PulseControl pattern, double controlFrequency)
+        {
+            var carrier = pattern.AsyncModulationData.CarrierWaveData;
+            return carrier.Mode switch
+            {
+                Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Moving =>
+                    GetMovingValue(carrier.MovingValue, controlFrequency),
+                Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Vibrato =>
+                    (GetVibratoValue(carrier.VibratoData.Highest, controlFrequency) +
+                     GetVibratoValue(carrier.VibratoData.Lowest, controlFrequency)) / 2.0,
+                Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Table =>
+                    GetCarrierTableValue(carrier.CarrierFrequencyTable.Table, controlFrequency),
+                _ => carrier.Constant
+            };
+        }
+
+        private static double GetCarrierTableValue(List<Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.TableValue.Parameter> table,
+            double controlFrequency)
+        {
+            if (table.Count == 0) return 1;
+            var ordered = table.OrderByDescending(x => x.ControlFrequencyFrom);
+            foreach (var item in ordered)
+                if (controlFrequency > item.ControlFrequencyFrom) return item.CarrierFrequency;
+            return ordered.Last().CarrierFrequency;
+        }
+
+        private static double GetVibratoValue(Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.VibratoValue.Parameter parameter,
+            double controlFrequency)
+        {
+            return parameter.Mode == Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.VibratoValue.Parameter.ValueMode.Moving
+                ? GetMovingValue(parameter.MovingValue, controlFrequency)
+                : parameter.Constant;
+        }
+
+        private static double GetMovingValue(Data.Vvvf.Struct.PulseControl.FunctionValue data, double current)
+        {
+            if (data.End == data.Start) return data.EndValue;
+            double ratio = (current - data.Start) / (data.End - data.Start);
+            return data.Type switch
+            {
+                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Proportional =>
+                    data.StartValue + (data.EndValue - data.StartValue) * ratio,
+                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Pow2_Exponential =>
+                    (Math.Pow(2, Math.Pow(ratio, data.Degree)) - 1) * (data.EndValue - data.StartValue) + data.StartValue,
+                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Sine =>
+                    Math.Sin((Math.PI / 2 - Math.Asin(data.StartValue / data.EndValue)) * ratio +
+                        Math.Asin(data.StartValue / data.EndValue)) * data.EndValue,
+                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Inv_Proportional =>
+                    data.StartValue + (data.EndValue - data.StartValue) * ratio,
+                _ => data.StartValue + (data.EndValue - data.StartValue) * ratio
+            };
+        }
+
+        private static void ValidateExport(string root, int trackCount)
+        {
+            string motorDir = Path.Combine(root, "MotorNoise");
+            string definition = File.ReadAllText(Path.Combine(motorDir, "MotorNoise.txt"));
+            if (!definition.Contains("[Power]", StringComparison.Ordinal) ||
+                !definition.Contains("[Brake]", StringComparison.Ordinal))
+                throw new InvalidDataException("MotorNoise.txtにPower/Brakeセクションがありません。");
+
+            string sound = File.ReadAllText(Path.Combine(root, "Sound.txt"));
+            for (int i = 0; i < trackCount; i++)
+            {
+                string wav = Path.Combine(motorDir, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav");
+                if (!File.Exists(wav) || new FileInfo(wav).Length <= 44)
+                    throw new InvalidDataException("WAVトラックが不足または空です: " + Path.GetFileName(wav));
+                if (!sound.Contains(i.ToString(CultureInfo.InvariantCulture) + " = MotorNoise\\Motor" +
+                    i.ToString(CultureInfo.InvariantCulture) + ".wav", StringComparison.Ordinal))
+                    throw new InvalidDataException("Sound.txtにWAVトラックの参照がありません: " + i);
+            }
+
+            foreach (string name in new[] { "PowerFreq.csv", "PowerVol.csv", "BrakeFreq.csv", "BrakeVol.csv" })
+            {
+                string[] lines = File.ReadAllLines(Path.Combine(motorDir, name));
+                if (lines.Length < 2 || lines[0] != TableHeader)
+                    throw new InvalidDataException(name + " のヘッダーまたはデータ行が不正です。");
+                double previous = -1;
+                foreach (string line in lines.Skip(1))
+                {
+                    string[] columns = line.Split(',');
+                    if (columns.Length != trackCount + 1 ||
+                        !double.TryParse(columns[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double speed) ||
+                        !double.IsFinite(speed) || speed < 0 || speed <= previous)
+                        throw new InvalidDataException(name + " の速度行または列数が不正です。");
+                    previous = speed;
+                    foreach (string column in columns.Skip(1))
+                        if (!double.TryParse(column, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                            !double.IsFinite(value) || value < 0)
+                            throw new InvalidDataException(name + " に不正な数値があります。");
+                }
+            }
+        }
+    }
+}
