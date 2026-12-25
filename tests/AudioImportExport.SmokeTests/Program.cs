@@ -12,6 +12,8 @@ try
     var analysis = AudioImportAnalysis.Analyze(wav);
     Require(analysis.SampleRate == 44100, "WAV sample rate");
     Require(analysis.Channels == 1, "WAV channel count");
+    Require(analysis.BitsPerSample == 16, "WAV bit depth");
+    Require(analysis.ClippedSampleCount == 0, "WAV clipping count");
     Require(analysis.DurationSeconds > 2.9, "WAV duration");
     Require(analysis.Peaks.Any(p => Math.Abs(p.FrequencyHz - 440) < 5), "440 Hz peak detection");
     Require(analysis.Peaks.Any(p => Math.Abs(p.FrequencyHz - 880) < 5), "880 Hz harmonic detection");
@@ -35,6 +37,7 @@ try
         Require(vol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " volume table header");
         Require(vol.Contains(Environment.NewLine + "0,0", StringComparison.Ordinal), version + " explicit standstill mute");
         Require(File.Exists(Path.Combine(output, version, "Vehicle_MotorNoise_Line.txt")), version + " vehicle integration hint");
+        Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
     }
 
     Console.WriteLine("PASS: WAV metadata, FFT peak detection, harmonic candidate conversion, and BVE5/BVE6 export.");
