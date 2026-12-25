@@ -76,6 +76,7 @@ namespace VvvfSimulator.Data.TrainAudio
                 double[] magnitude = new double[fftSize / 2];
                 for (int bin = 1; bin < magnitude.Length; bin++)
                     magnitude[bin] = spectrum[bin].Magnitude;
+                double frameMax = magnitude.Max();
 
                 peaks.Clear();
                 for (int bin = Math.Max(2, (int)Math.Ceiling(25.0 * fftSize / sampleRate));
@@ -123,7 +124,6 @@ namespace VvvfSimulator.Data.TrainAudio
                 if (bestFundamental <= 0) { rejected++; continue; }
                 analyzed++;
                 fundamentals.Add(bestFundamental);
-                double frameMax = magnitude.Max();
                 for (int order = 1; order <= maximumHarmonic; order++)
                 {
                     int target = (int)Math.Round(bestFundamental * order * fftSize / sampleRate);
