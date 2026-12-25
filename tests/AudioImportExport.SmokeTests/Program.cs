@@ -28,6 +28,21 @@ try
     Require(config.GearSound.All(h => h.Amplitude.EndValue >= 0 && h.Amplitude.EndValue <= 0.01 &&
         h.Amplitude.MaximumValue <= 0.01), "conservative auto gear amplitude ceiling");
 
+    // Motor harmonic extraction must populate HarmonicSound and leave GearSound intact.
+    string mixedWav = Path.Combine(root, "motor-with-running-noise.wav");
+    WriteMotorNoiseWav(mixedWav, 44100, 4.0);
+    var motorAnalysis = MotorHarmonicAnalyzer.Analyze(mixedWav);
+    Require(motorAnalysis.AnalyzedFrames > 10, "motor harmonic frame tracking");
+    Require(motorAnalysis.Candidates.Count >= 2, "persistent motor harmonic family");
+    Require(motorAnalysis.FundamentalStability > 0.5, "stable motor fundamental estimate");
+    int originalGearCount = config.GearSound.Count;
+    int motorCandidates = MotorHarmonicAnalyzer.ApplyCandidates(config, motorAnalysis, 50, 0.2);
+    Require(motorCandidates >= 2 && config.HarmonicSound.Count == motorCandidates, "motor harmonics registered separately");
+    Require(config.GearSound.Count == originalGearCount, "motor analysis does not modify gear harmonics");
+    Require(config.HarmonicSound.All(h => double.IsFinite(h.Harmonic) && h.Harmonic > 0), "finite motor harmonic ratios");
+    Require(config.HarmonicSound.All(h => h.Amplitude.EndValue >= 0 && h.Amplitude.EndValue <= 0.01 &&
+        h.Amplitude.MaximumValue <= 0.01), "motor harmonic amplitude ceiling");
+
     var vvvf = new VvvfSimulator.Data.Vvvf.Struct();
     var asyncPattern = new VvvfSimulator.Data.Vvvf.Struct.PulseControl
     {
@@ -99,7 +114,7 @@ try
     }
     Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
 
-    Console.WriteLine("PASS: WAV metadata, FFT peak detection, conservative gear candidates, and pattern-based BVE5/BVE6 tracks.");
+    Console.WriteLine("PASS: WAV metadata, gear candidates, motor harmonic tracking, and pattern-based BVE5/BVE6 tracks.");
 }
 catch (Exception ex)
 {
@@ -109,6 +124,43 @@ catch (Exception ex)
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void WriteMotorNoiseWav(string path, int sampleRate, double seconds)
+{
+    int count = checked((int)(sampleRate * seconds));
+    int dataBytes = checked(count * 2);
+    using var stream = File.Create(path);
+    using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: false);
+    writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+    writer.Write(36 + dataBytes);
+    writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+    writer.Write(Encoding.ASCII.GetBytes("fmt "));
+    writer.Write(16);
+    writer.Write((short)1);
+    writer.Write((short)1);
+    writer.Write(sampleRate);
+    writer.Write(sampleRate * 2);
+    writer.Write((short)2);
+    writer.Write((short)16);
+    writer.Write(Encoding.ASCII.GetBytes("data"));
+    writer.Write(dataBytes);
+    uint state = 0x12345678;
+    for (int i = 0; i < count; i++)
+    {
+        double t = (double)i / sampleRate;
+        // Persistent motor tones plus low-level broadband running noise.
+        double noise = 0;
+        state = 1664525 * state + 1013904223;
+        noise = (((state >> 8) / (double)0xFFFFFF) * 2 - 1) * 0.025;
+        double value = 0.45 * Math.Sin(2 * Math.PI * 440 * t)
+            + 0.18 * Math.Sin(2 * Math.PI * 880 * t)
+            + 0.07 * Math.Sin(2 * Math.PI * 1320 * t) + noise;
+        // Short transients model rail-joint/impact contamination.
+        if (i % (sampleRate / 2) == 0) value += 0.35;
+        short sample = (short)Math.Clamp(Math.Round(value * short.MaxValue), short.MinValue, short.MaxValue);
+        writer.Write(sample);
+    }
 }
 
 static void Require(bool condition, string label)
