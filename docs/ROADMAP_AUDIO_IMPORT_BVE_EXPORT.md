@@ -115,3 +115,44 @@ configuration workflows must remain usable.
 
 These references are used to guide compatibility, but exported packages must be
 validated against BVE5 and BVE6 themselves before claiming full compatibility.
+
+
+## Implementation status (2026-12-25)
+
+The first integrated implementation is on `main`:
+
+- `Data/TrainAudio/AudioImportAnalysis.cs` reads WAV files, reports sample
+  rate, channel count, bit depth, encoding, duration, peak/RMS and clipped-sample
+  count, then computes averaged windowed FFT peaks.
+- Detected peaks can be converted into editable `GearSound` harmonic candidates.
+  The user supplies the reference frequency; the analyzer does not claim to
+  infer physical gear tooth counts from audio alone.
+- `GUI/TrainAudio/AudioImportExportWindow.cs` exposes import, analysis,
+  candidate application and export from the existing Train Audio settings menu.
+- `BveMotorNoiseExporter` creates separate `BVE5` and `BVE6` folders with
+  `MotorNoise.txt`, the four standard frequency/volume CSV tables, the copied
+  `Motor0.wav`, a vehicle-file integration line, and a root manifest.
+- Export validation checks required files, table headers, finite numeric values,
+  and strictly increasing speed rows.
+- `tests/AudioImportExport.SmokeTests` creates a synthetic multi-tone WAV and
+  checks peak detection, harmonic conversion, and both export packages.
+- `.github/workflows/windows-build.yml` restores and builds the solution on a
+  Windows runner, then runs the smoke tests.
+
+### Current limitations / remaining validation
+
+- The current analyzer downmixes channels to mono and analyzes up to the first
+  60 seconds. It does not yet provide channel selection, trim/preview, or
+  time-varying peak tracking.
+- Peaks are spectral candidates, not a semantic classifier. Gear-mesh,
+  motor-order, inverter-tone and rolling-noise labels still require user review.
+- Applying candidates replaces the current `GearSound` list; save the YAML
+  configuration after review.
+- The exporter currently writes one full-band sample track. Its speed/pitch
+  curve uses the supplied wheel diameter, gear ratio, pole-pair count and
+  reference frequency. Volume is muted at standstill and set to 1 above
+  standstill as an initial editable baseline.
+- The BVE5/BVE6 folders use the shared BVE motor-noise table format. Actual
+  in-simulator loading and sound quality still require validation in both
+  target applications; the automated smoke test only validates package
+  structure and generated values.
