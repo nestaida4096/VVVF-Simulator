@@ -6,7 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using static VvvfSimulator.Vvvf.Model.Struct;
-using static VvvfSimulator.VvvfSimulator.VvvfSimulator.Data.Vvvf.Struct.PulseControl;
+using static VvvfSimulator.Data.Vvvf.Struct.PulseControl;
 using static VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse;
 
 namespace VvvfSimulator.Data.TrainAudio
@@ -182,8 +182,8 @@ namespace VvvfSimulator.Data.TrainAudio
             {
                 Points =
                 [
-                    new Data.BaseFrequency.Struct.Point { Order = 0, Duration = -1, Rate = referenceHz },
-                    new Data.BaseFrequency.Struct.Point { Order = 1, Duration = SampleSeconds, Rate = 0, Brake = isBrake, PowerOn = true }
+                    new VvvfSimulator.Data.BaseFrequency.Struct.Point { Order = 0, Duration = -1, Rate = referenceHz },
+                    new VvvfSimulator.Data.BaseFrequency.Struct.Point { Order = 1, Duration = SampleSeconds, Rate = 0, Brake = isBrake, PowerOn = true }
                 ]
             };
             var compiled = baseFrequency.GetCompiled();
@@ -229,7 +229,7 @@ namespace VvvfSimulator.Data.TrainAudio
             }
         }
 
-        private static void WriteTable(string path, List<Track> tracks, Data.Vvvf.Struct vvvfData, ExportOptions options, bool brake, bool frequency)
+        private static void WriteTable(string path, List<Track> tracks, VvvfSimulator.Data.Vvvf.Struct vvvfData, ExportOptions options, bool brake, bool frequency)
         {
             var output = new StringBuilder().AppendLine(TableHeader);
             int rows = (int)Math.Ceiling(options.MaximumSpeedKmh / options.SpeedStepKmh);
@@ -310,16 +310,16 @@ namespace VvvfSimulator.Data.TrainAudio
             {
                 VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Moving =>
                     GetMovingValue(carrier.MovingValue, controlFrequency),
-                Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Vibrato =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Vibrato =>
                     (GetVibratoValue(carrier.VibratoData.Highest, controlFrequency) +
                      GetVibratoValue(carrier.VibratoData.Lowest, controlFrequency)) / 2.0,
-                Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Table =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Table =>
                     GetCarrierTableValue(carrier.CarrierFrequencyTable.Table, controlFrequency),
                 _ => carrier.Constant
             };
         }
 
-        private static double GetCarrierTableValue(List<Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.TableValue.Parameter> table,
+        private static double GetCarrierTableValue(List<VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.TableValue.Parameter> table,
             double controlFrequency)
         {
             if (table.Count == 0) return 1;
@@ -329,10 +329,10 @@ namespace VvvfSimulator.Data.TrainAudio
             return ordered.Last().CarrierFrequency;
         }
 
-        private static double GetVibratoValue(Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.VibratoValue.Parameter parameter,
+        private static double GetVibratoValue(VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.VibratoValue.Parameter parameter,
             double controlFrequency)
         {
-            return parameter.Mode == Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.VibratoValue.Parameter.ValueMode.Moving
+            return parameter.Mode == VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.VibratoValue.Parameter.ValueMode.Moving
                 ? GetMovingValue(parameter.MovingValue, controlFrequency)
                 : parameter.Constant;
         }
@@ -343,14 +343,14 @@ namespace VvvfSimulator.Data.TrainAudio
             double ratio = (current - data.Start) / (data.End - data.Start);
             return data.Type switch
             {
-                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Proportional =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Proportional =>
                     data.StartValue + (data.EndValue - data.StartValue) * ratio,
-                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Pow2_Exponential =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Pow2_Exponential =>
                     (Math.Pow(2, Math.Pow(ratio, data.Degree)) - 1) * (data.EndValue - data.StartValue) + data.StartValue,
-                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Sine =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Sine =>
                     Math.Sin((Math.PI / 2 - Math.Asin(data.StartValue / data.EndValue)) * ratio +
                         Math.Asin(data.StartValue / data.EndValue)) * data.EndValue,
-                Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Inv_Proportional =>
+                VvvfSimulator.Data.Vvvf.Struct.PulseControl.FunctionValue.FunctionType.Inv_Proportional =>
                     data.StartValue + (data.EndValue - data.StartValue) * ratio,
                 _ => data.StartValue + (data.EndValue - data.StartValue) * ratio
             };
