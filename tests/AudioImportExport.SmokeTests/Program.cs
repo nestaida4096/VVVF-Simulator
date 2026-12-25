@@ -122,7 +122,8 @@ try
 
         double gearRms = ReadPcm16Rms(Path.Combine(motor, "Motor0.wav"));
         double vvvfRms = ReadPcm16Rms(Path.Combine(motor, "Motor1.wav"));
-        Require(vvvfRms > gearRms * 5, version + " VVVF excitation is not buried by gear track");
+        Require(vvvfRms >= gearRms * 1.2 && vvvfRms <= gearRms * 1.8,
+            version + " VVVF and gear RMS remain balanced");
 
         double boundarySpeed = 5.0 * 3.6 * Math.PI * 0.86 / (6.0 * 2.0);
         var switchRows = powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
