@@ -1,0 +1,31 @@
+name: Windows build and audio import/export smoke tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+      - name: Restore solution
+        run: dotnet restore VvvfSimulator.sln
+      - name: Build solution
+        run: msbuild VvvfSimulator.sln /m /p:Configuration=Release /verbosity:minimal
+      - name: Run audio import/export smoke tests
+        run: dotnet run --project tests/AudioImportExport.SmokeTests/AudioImportExport.SmokeTests.csproj --configuration Release
