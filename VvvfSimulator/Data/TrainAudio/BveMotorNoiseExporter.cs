@@ -121,6 +121,7 @@ namespace VvvfSimulator.Data.TrainAudio
                     File.WriteAllText(Path.Combine(targetRoot, "README.txt"),
                         "BVE " + target + " motor-noise export\r\n" +
                         "MotorNoise contains one WAV per gear harmonic and per configured VVVF pulse pattern.\r\n" +
+                        "Each WAV plays its normal sample followed by the exact reversed sample in the same file.\r\n" +
                         "Power tables use AcceleratePattern; Brake tables use BrakingPattern.\r\n" +
                         "The WAV samples are rendered at the configured reference electrical frequency.\r\n" +
                         "Gear and synchronous-pattern pitch follows the electrical-frequency-to-speed mapping.\r\n" +
@@ -148,6 +149,7 @@ namespace VvvfSimulator.Data.TrainAudio
                         {
                             "Gear WAVs are generated from the configured TrainAudio harmonic model.",
                             "VVVF WAVs are rendered independently from each configured acceleration/braking pulse pattern.",
+                            "Every WAV contains forward audio followed by its exact reverse for cyclic playback.",
                             "The BVE speed curves use wheel diameter, gear ratio and pole-pair count.",
                             "Free-run-only transitions and simulator-specific audio balance still require in-simulator review."
                         }
@@ -163,7 +165,7 @@ namespace VvvfSimulator.Data.TrainAudio
         {
             double amplitude = GetGearAmplitude(harmonic, referenceHz);
             double frequency = harmonic.Harmonic * referenceHz;
-            WritePcm16(path, SampleRate, SampleRate / 2, i =>
+            WriteForwardReversePcm16(path, SampleRate, SampleRate / 2, i =>
                 amplitude * Math.Sin(2 * Math.PI * frequency * i / SampleRate));
         }
 
@@ -215,7 +217,7 @@ namespace VvvfSimulator.Data.TrainAudio
             // Unlike fixed normalization, this target follows the configured gear
             // model; the peak guard prevents excessive gain on high-crest-factor signals.
             LimitVvvfLevel(samples, targetRms, peakLimit: 0.85);
-            WritePcm16(path, SampleRate, samples.Count, i => samples[i]);
+            WriteForwardReversePcm16(path, SampleRate, samples.Count, i => samples[i]);
         }
 
         private static void LimitVvvfLevel(List<float> samples, double targetRms, double peakLimit)
@@ -237,6 +239,16 @@ namespace VvvfSimulator.Data.TrainAudio
             if (peak * gain > peakLimit) gain = peakLimit / peak;
             for (int i = 0; i < samples.Count; i++)
                 samples[i] = (float)Math.Clamp((samples[i] - mean) * gain, -peakLimit, peakLimit);
+        }
+
+        // Store one complete forward pass followed by its exact time reversal.
+        // The turn-around and loop seam therefore meet at matching endpoint samples.
+        private static void WriteForwardReversePcm16(string path, int sampleRate, int sourceCount,
+            Func<int, double> sourceSampleAt)
+        {
+            int combinedCount = checked(sourceCount * 2);
+            WritePcm16(path, sampleRate, combinedCount, i =>
+                sourceSampleAt(i < sourceCount ? i : combinedCount - 1 - i));
         }
 
         private static void WritePcm16(string path, int sampleRate, int count, Func<int, double> sampleAt)
