@@ -73,9 +73,11 @@ namespace VvvfSimulator.Data.TrainAudio
                     ? 0.01
                     : trainData.GearSound.Max(gear => GetGearAmplitude(gear, options.ReferenceFrequencyHz));
                 double gearReferenceRms = Math.Max(0.001, gearReferencePeak / Math.Sqrt(2));
-                // Keep VVVF clearly audible, but close to the strongest configured
-                // gear harmonic instead of normalizing every VVVF track to a loud fixed level.
-                double vvvfTargetRms = Math.Clamp(gearReferenceRms * 1.5, 0.005, 0.025);
+                // Gear harmonics are the foreground. Keep each VVVF pattern clearly
+                // audible but deliberately quieter, targeting 65% of the gear reference RMS.
+                // The floor preserves audibility for very quiet gear configurations; the
+                // ceiling prevents VVVF patterns from becoming dominant at high gear levels.
+                double vvvfTargetRms = Math.Clamp(gearReferenceRms * 0.65, 0.002, 0.015);
 
                 for (int i = 0; i < tracks.Count; i++)
                 {
