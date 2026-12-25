@@ -29,3 +29,12 @@ jobs:
         run: msbuild VvvfSimulator.sln /m /p:Configuration=Release /verbosity:minimal
       - name: Run audio import/export smoke tests
         run: dotnet run --project tests/AudioImportExport.SmokeTests/AudioImportExport.SmokeTests.csproj --configuration Release
+      - name: Publish self-contained Windows x64 application
+        run: dotnet publish VvvfSimulator/VvvfSimulator.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false --output artifacts/VVVF-Simulator-win-x64
+      - name: Upload Windows x64 application
+        uses: actions/upload-artifact@v4
+        with:
+          name: VVVF-Simulator-win-x64
+          path: artifacts/VVVF-Simulator-win-x64/
+          if-no-files-found: error
+          retention-days: 30
