@@ -51,7 +51,8 @@
                     <MenuItem Header="{DynamicResource TrainAudio.SettingWindow.Menu.Parameter.Motor}" Tag="Motor" Click="Parameter_Menu_Click"/>
                     <MenuItem Header="{DynamicResource TrainAudio.SettingWindow.Menu.Parameter.Gear}" Tag="Gear" Click="Parameter_Menu_Click"/>
                 </MenuItem>
-                <MenuItem Header="音声解析 / BVE出力" Tag="AudioImportExport" Click="AudioImportExport_Menu_Click"/> 
+                <MenuItem Header="WAV音声解析" Tag="AudioAnalysis" Click="AudioImportExport_Menu_Click"/>
+                <MenuItem Header="BVE5 / BVE6 書き出し" Tag="BveExport" Click="BveExport_Menu_Click"/> 
                 <MenuItem Header="{DynamicResource TrainAudio.SettingWindow.Menu.Mixer}">
                     <MenuItem Header="{DynamicResource TrainAudio.SettingWindow.Menu.Mixer.Volume}" Tag="Volume" Click="Mixer_Menu_Click"/>
                     <MenuItem Header="{DynamicResource TrainAudio.SettingWindow.Menu.Mixer.FrequencyFilter}" Tag="Frequency" Click="Mixer_Menu_Click"/>
