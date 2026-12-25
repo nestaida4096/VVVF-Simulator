@@ -81,7 +81,7 @@ namespace VvvfSimulator.Data.TrainAudio
                 {
                     string wav = Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav");
                     if (tracks[i].Gear != null)
-                        RenderGearTrack(wav, tracks[i].Gear, options.ReferenceFrequencyHz);
+                        RenderGearTrack(wav, tracks[i].Gear!, options.ReferenceFrequencyHz);
                     else
                         RenderPatternTrack(wav, vvvfData, trainData, tracks[i].Pattern!, tracks[i].IsBrake,
                             options.ReferenceFrequencyHz, vvvfTargetRms);
@@ -211,9 +211,9 @@ namespace VvvfSimulator.Data.TrainAudio
             if (samples.Count < SampleRate / 4)
                 throw new InvalidDataException("VVVFパターン音声を十分な長さで生成できません: " + sourcePattern.PulseMode.PulseType);
 
-            // BVE's volume table is limited to 0..1. Apply a gear-relative target
-            // and only attenuate overly strong VVVF tracks; never boost them to a
-            // fixed loudness that would bury the configured gear harmonics.
+            // Match each VVVF track to a bounded gear-relative RMS target.
+            // Unlike fixed normalization, this target follows the configured gear
+            // model; the peak guard prevents excessive gain on high-crest-factor signals.
             LimitVvvfLevel(samples, targetRms, peakLimit: 0.85);
             WritePcm16(path, SampleRate, samples.Count, i => samples[i]);
         }
@@ -233,7 +233,7 @@ namespace VvvfSimulator.Data.TrainAudio
             if (!double.IsFinite(rms) || !double.IsFinite(peak) || peak < 1e-9 || rms < 1e-10)
                 throw new InvalidDataException("VVVF音声の信号レベルが不足しており、音量調整できません。");
 
-            double gain = rms > targetRms ? targetRms / rms : 1.0;
+            double gain = targetRms / rms;
             if (peak * gain > peakLimit) gain = peakLimit / peak;
             for (int i = 0; i < samples.Count; i++)
                 samples[i] = (float)Math.Clamp((samples[i] - mean) * gain, -peakLimit, peakLimit);
