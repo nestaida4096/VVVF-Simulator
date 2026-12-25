@@ -163,7 +163,11 @@ namespace VvvfSimulator.Data.TrainAudio
             var candidates = analysis.Peaks.Select(p =>
             {
                 double ratio = p.FrequencyHz / referenceFrequencyHz;
-                double amplitude = 0.1 * Math.Clamp(p.RelativeLevel / max, 0.05, 1.0);
+                // Keep automatically inferred gear harmonics conservative. The previous
+                // 0.1 peak amplitude could sum across many detected peaks and overload
+                // the generated train-sound signal. A 20 dB reduction gives a safe
+                // starting point while preserving the relative spectral balance.
+                double amplitude = 0.01 * Math.Clamp(p.RelativeLevel / max, 0.0, 1.0);
                 return new Struct.HarmonicData
                 {
                     Harmonic = ratio,
@@ -171,7 +175,7 @@ namespace VvvfSimulator.Data.TrainAudio
                     Amplitude = new Struct.HarmonicData.HarmonicAmplitude
                     {
                         Start = 0, End = 40, StartValue = 0, EndValue = amplitude,
-                        MinimumValue = 0, MaximumValue = 0.1
+                        MinimumValue = 0, MaximumValue = 0.01
                     }
                 };
             }).ToList();
