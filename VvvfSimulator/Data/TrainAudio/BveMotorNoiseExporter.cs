@@ -69,13 +69,22 @@ namespace VvvfSimulator.Data.TrainAudio
 
             try
             {
+                double gearReferencePeak = trainData.GearSound.Count == 0
+                    ? 0.01
+                    : trainData.GearSound.Max(gear => GetGearAmplitude(gear, options.ReferenceFrequencyHz));
+                double gearReferenceRms = Math.Max(0.001, gearReferencePeak / Math.Sqrt(2));
+                // Keep VVVF clearly audible, but close to the strongest configured
+                // gear harmonic instead of normalizing every VVVF track to a loud fixed level.
+                double vvvfTargetRms = Math.Clamp(gearReferenceRms * 1.5, 0.005, 0.025);
+
                 for (int i = 0; i < tracks.Count; i++)
                 {
                     string wav = Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav");
                     if (tracks[i].Gear != null)
                         RenderGearTrack(wav, tracks[i].Gear, options.ReferenceFrequencyHz);
                     else
-                        RenderPatternTrack(wav, vvvfData, trainData, tracks[i].Pattern!, tracks[i].IsBrake, options.ReferenceFrequencyHz);
+                        RenderPatternTrack(wav, vvvfData, trainData, tracks[i].Pattern!, tracks[i].IsBrake,
+                            options.ReferenceFrequencyHz, vvvfTargetRms);
                 }
 
                 foreach (string target in new[] { "BVE5", "BVE6" })
@@ -159,7 +168,7 @@ namespace VvvfSimulator.Data.TrainAudio
         }
 
         private static void RenderPatternTrack(string path, VvvfSimulator.Data.Vvvf.Struct sourceVvvf,
-            Struct trainData, PulseControl sourcePattern, bool isBrake, double referenceHz)
+            Struct trainData, PulseControl sourcePattern, bool isBrake, double referenceHz, double targetRms)
         {
             var renderVvvf = VvvfSimulator.Data.Vvvf.Manager.DeepClone(sourceVvvf);
             renderVvvf.AcceleratePattern.Clear();
@@ -202,13 +211,14 @@ namespace VvvfSimulator.Data.TrainAudio
             if (samples.Count < SampleRate / 4)
                 throw new InvalidDataException("VVVFパターン音声を十分な長さで生成できません: " + sourcePattern.PulseMode.PulseType);
 
-            // BVE's volume table is limited to 0..1. Balance the VVVF source at
-            // WAV-render time instead of attempting an ineffective >1 table gain.
-            NormalizeVvvfSamples(samples, targetRms: 0.10, peakLimit: 0.85);
+            // BVE's volume table is limited to 0..1. Apply a gear-relative target
+            // and only attenuate overly strong VVVF tracks; never boost them to a
+            // fixed loudness that would bury the configured gear harmonics.
+            LimitVvvfLevel(samples, targetRms, peakLimit: 0.85);
             WritePcm16(path, SampleRate, samples.Count, i => samples[i]);
         }
 
-        private static void NormalizeVvvfSamples(List<float> samples, double targetRms, double peakLimit)
+        private static void LimitVvvfLevel(List<float> samples, double targetRms, double peakLimit)
         {
             double mean = samples.Average(x => (double)x);
             double sumSquares = 0, peak = 0;
@@ -221,10 +231,10 @@ namespace VvvfSimulator.Data.TrainAudio
 
             double rms = Math.Sqrt(sumSquares / Math.Max(1, samples.Count));
             if (!double.IsFinite(rms) || !double.IsFinite(peak) || peak < 1e-9 || rms < 1e-10)
-                throw new InvalidDataException("VVVF音声の信号レベルが不足しており、正規化できません。");
+                throw new InvalidDataException("VVVF音声の信号レベルが不足しており、音量調整できません。");
 
-            double gain = Math.Max(1.0, targetRms / rms);
-            gain = Math.Min(gain, peakLimit / peak);
+            double gain = rms > targetRms ? targetRms / rms : 1.0;
+            if (peak * gain > peakLimit) gain = peakLimit / peak;
             for (int i = 0; i < samples.Count; i++)
                 samples[i] = (float)Math.Clamp((samples[i] - mean) * gain, -peakLimit, peakLimit);
         }
