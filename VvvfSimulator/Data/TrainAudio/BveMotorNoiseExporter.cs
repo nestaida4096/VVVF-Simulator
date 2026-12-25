@@ -201,7 +201,32 @@ namespace VvvfSimulator.Data.TrainAudio
 
             if (samples.Count < SampleRate / 4)
                 throw new InvalidDataException("VVVFパターン音声を十分な長さで生成できません: " + sourcePattern.PulseMode.PulseType);
+
+            // BVE's volume table is limited to 0..1. Balance the VVVF source at
+            // WAV-render time instead of attempting an ineffective >1 table gain.
+            NormalizeVvvfSamples(samples, targetRms: 0.10, peakLimit: 0.85);
             WritePcm16(path, SampleRate, samples.Count, i => samples[i]);
+        }
+
+        private static void NormalizeVvvfSamples(List<float> samples, double targetRms, double peakLimit)
+        {
+            double mean = samples.Average(x => (double)x);
+            double sumSquares = 0, peak = 0;
+            for (int i = 0; i < samples.Count; i++)
+            {
+                double centered = samples[i] - mean;
+                sumSquares += centered * centered;
+                peak = Math.Max(peak, Math.Abs(centered));
+            }
+
+            double rms = Math.Sqrt(sumSquares / Math.Max(1, samples.Count));
+            if (!double.IsFinite(rms) || !double.IsFinite(peak) || peak < 1e-9 || rms < 1e-10)
+                throw new InvalidDataException("VVVF音声の信号レベルが不足しており、正規化できません。");
+
+            double gain = Math.Max(1.0, targetRms / rms);
+            gain = Math.Min(gain, peakLimit / peak);
+            for (int i = 0; i < samples.Count; i++)
+                samples[i] = (float)Math.Clamp((samples[i] - mean) * gain, -peakLimit, peakLimit);
         }
 
         private static void WritePcm16(string path, int sampleRate, int count, Func<int, double> sampleAt)
@@ -231,20 +256,49 @@ namespace VvvfSimulator.Data.TrainAudio
 
         private static void WriteTable(string path, List<Track> tracks, VvvfSimulator.Data.Vvvf.Struct vvvfData, ExportOptions options, bool brake, bool frequency)
         {
-            var output = new StringBuilder().AppendLine(TableHeader);
+            var patterns = brake ? vvvfData.BrakingPattern : vvvfData.AcceleratePattern;
+            double SpeedFromElectricalFrequency(double hz) =>
+                hz * 3.6 * Math.PI * options.WheelDiameterMetres /
+                (options.GearRatio * options.PolePairs);
+
+            var speeds = new SortedSet<double>();
             int rows = (int)Math.Ceiling(options.MaximumSpeedKmh / options.SpeedStepKmh);
             for (int row = 0; row <= rows; row++)
+                speeds.Add(Math.Min(options.MaximumSpeedKmh, row * options.SpeedStepKmh));
+
+            // BVE linearly interpolates table values. A normal 5 km/h grid would
+            // therefore blend two one-hot pattern tracks over the whole interval.
+            // Insert an effectively instantaneous hard-switch pair around every
+            // configured pattern boundary, keeping the interpolation span at 2e-6 km/h.
+            const double switchEpsilonKmh = 0.000001;
+            foreach (var pattern in patterns)
             {
-                double speed = Math.Min(options.MaximumSpeedKmh, row * options.SpeedStepKmh);
+                foreach (double boundaryHz in new[]
+                {
+                    pattern.ControlFrequencyFrom,
+                    pattern.RotateFrequencyFrom,
+                    pattern.RotateFrequencyBelow
+                })
+                {
+                    if (!double.IsFinite(boundaryHz) || boundaryHz <= 0) continue;
+                    double boundary = SpeedFromElectricalFrequency(boundaryHz);
+                    if (boundary <= 0 || boundary >= options.MaximumSpeedKmh) continue;
+                    speeds.Add(Math.Max(0, boundary - switchEpsilonKmh));
+                    speeds.Add(Math.Min(options.MaximumSpeedKmh, boundary + switchEpsilonKmh));
+                }
+            }
+
+            var output = new StringBuilder().AppendLine(TableHeader);
+            foreach (double speed in speeds)
+            {
                 double electricalHz = ((speed / 3.6) / (Math.PI * options.WheelDiameterMetres)) *
                     options.GearRatio * options.PolePairs;
                 var values = new List<string>(tracks.Count + 1)
                 {
-                    speed.ToString("0.###", CultureInfo.InvariantCulture)
+                    speed.ToString("0.############", CultureInfo.InvariantCulture)
                 };
 
-                int selected = SelectPattern(brake ? vvvfData.BrakingPattern : vvvfData.AcceleratePattern, electricalHz);
-
+                int selected = SelectPattern(patterns, electricalHz);
                 for (int index = 0; index < tracks.Count; index++)
                 {
                     Track track = tracks[index];
@@ -259,9 +313,8 @@ namespace VvvfSimulator.Data.TrainAudio
                         value = 0;
                     else
                     {
-                        bool active = electricalHz > 0 && selected >= 0 && ReferenceEquals(
-                            (brake ? vvvfData.BrakingPattern : vvvfData.AcceleratePattern)[selected],
-                            track.Pattern);
+                        bool active = electricalHz > 0 && selected >= 0 &&
+                            ReferenceEquals(patterns[selected], track.Pattern);
                         if (frequency)
                             value = track.IsAsync
                                 ? GetAsyncCarrierFrequency(track.Pattern, electricalHz) /
