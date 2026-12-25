@@ -136,6 +136,10 @@ namespace VvvfSimulator.GUI.TrainAudio
         {
             new AudioImportExportWindow(this).ShowDialog();
         }
+        private void BveExport_Menu_Click(object sender, RoutedEventArgs e)
+        {
+            new BveExportWindow(this).ShowDialog();
+        }
 
         private void Mixer_Menu_Click(object sender, RoutedEventArgs e)
         {
