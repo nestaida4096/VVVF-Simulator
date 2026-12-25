@@ -124,8 +124,16 @@ validated against BVE5 and BVE6 themselves before claiming full compatibility.
 - `AudioImportAnalysis` reads WAV metadata and calculates averaged FFT peaks.
 - Detected peaks can be converted into editable `GearSound` harmonic candidates.
 - Automatically inferred gear amplitudes are capped at 0.01 to avoid excessive output level.
-- The WAV analysis command is a separate menu entry and does not contain BVE export controls.
+- The WAV analysis command remains separate from BVE export. BVE export is now accessible from the main menu under `Generate > Audio > BVE5/6形式`; the duplicate Train Audio settings menu entry was removed.
 - The analyzer still treats spectral peaks as candidates; physical gear tooth counts require calibration data.
+
+### Motor harmonic extraction update
+
+- Added `MotorHarmonicAnalyzer`, which performs windowed STFT/FFT analysis across successive frames, tracks candidate fundamental frequencies, and evaluates harmonic-family support and frame coverage.
+- Transient and broadband contamination is reduced through persistence and harmonic-family tests. This is a heuristic detector, not a guaranteed physical source separator; overlapping tonal sources can still be ambiguous.
+- The analysis UI now displays estimated fundamental frequency, stability, tracked frame counts, harmonic order, relative level, confidence, and frame coverage.
+- Accepted candidates are registered in `HarmonicSound`; existing `GearSound` data is left unchanged. Automatic candidate amplitude is capped at 0.01.
+- A synthetic smoke test now includes persistent motor tones, broadband noise, and short transients, and verifies that motor candidates are registered separately from gear harmonics.
 
 ### BVE5/BVE6 export
 
@@ -143,5 +151,6 @@ validated against BVE5 and BVE6 themselves before claiming full compatibility.
 - BVE5/BVE6 loading and audible quality have not yet been tested in the target simulators. The generated BVE6 package currently uses the BVE5 motor-noise table layout; do not claim native BVE6 compatibility until verified against BVE6 itself.
 - Free-run-only transitions are not yet represented as separate speed-table states. The current pattern selection models normal-operation thresholds.
 - The current sample rendering is a fixed-frequency reference loop; final mix balance and transition quality still require in-simulator review.
-- The WAV analyzer still lacks channel selection, trimming, preview, and time-varying spectral peak tracking.
+- The current harmonic-family tracker is a first-pass heuristic. It needs validation with real train recordings at multiple speeds, especially when motor and gear tones overlap.
+- The WAV analyzer still lacks channel selection, trimming, and preview.
 - GitHub Issues are disabled in this repository, so implementation tracking remains in this roadmap and commit history.
