@@ -147,7 +147,7 @@ try
             .ToArray();
         Require(switchRows.Length == 2, version + " has a tightly bounded hard-switch pair");
         Require(switchRows.All(parts =>
-            new[] { 2, 3 }.Count(column =>
+            new[] { 1, 2 }.Count(column =>
                 double.Parse(parts[column], CultureInfo.InvariantCulture) > 0) == 1),
             version + " pattern switch rows remain one-hot");
         Require(File.Exists(Path.Combine(versionRoot, "Vehicle_Integration.txt")), version + " vehicle integration hint");
