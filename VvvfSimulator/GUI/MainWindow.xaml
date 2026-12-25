@@ -172,6 +172,7 @@
                         <MenuItem Header="{DynamicResource MainWindow.Menu.Generate.Audio.Phases}" Tag="Audio_Phases_Audio" Click="Generation_Menu_Click"/>
                         <MenuItem Header="{DynamicResource MainWindow.Menu.Generate.Audio.PhaseCurrent}" Tag="Audio_PhaseCurrent_Audio" Click="Generation_Menu_Click"/>
                         <MenuItem Header="{DynamicResource MainWindow.Menu.Generate.Audio.Train}" Tag="Audio_Train_Audio" Click="Generation_Menu_Click"/>
+                        <MenuItem Header="BVE5/6形式" Tag="Audio_BVE5_6" Click="Generation_Menu_Click"/>
                     </MenuItem>
                     
                     <MenuItem Header="{DynamicResource MainWindow.Menu.Generate.Control}">
