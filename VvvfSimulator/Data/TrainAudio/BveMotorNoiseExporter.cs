@@ -47,10 +47,9 @@ namespace VvvfSimulator.Data.TrainAudio
                 !double.IsFinite(options.SpeedStepKmh) || options.SpeedStepKmh <= 0)
                 throw new ArgumentOutOfRangeException(nameof(options), "車両諸元・基準周波数・速度条件は正の有限値にしてください。");
 
+            // Gear harmonics are exported as one route-selected Run sound.
+            // VVVF pulse patterns remain independent, vehicle-controlled Motor tracks.
             var tracks = new List<Track>();
-            foreach (var gear in trainData.GearSound)
-                tracks.Add(new Track("Gear harmonic " + gear.Harmonic.ToString("0.###", CultureInfo.InvariantCulture), gear, null, false, false));
-
             foreach (var pattern in vvvfData.AcceleratePattern)
                 tracks.Add(new Track("Power " + pattern.PulseMode.PulseType + " pattern", null, pattern, false,
                     pattern.PulseMode.PulseType == PulseTypeName.ASYNC));
@@ -58,7 +57,7 @@ namespace VvvfSimulator.Data.TrainAudio
                 tracks.Add(new Track("Brake " + pattern.PulseMode.PulseType + " pattern", null, pattern, true,
                     pattern.PulseMode.PulseType == PulseTypeName.ASYNC));
 
-            if (tracks.Count == 0)
+            if (tracks.Count == 0 && trainData.GearSound.Count == 0)
                 throw new InvalidOperationException("出力対象がありません。Train Audio のGearSoundまたはVVVFの力行・回生パターンを設定してください。");
 
             string fullRoot = Path.GetFullPath(destinationRoot);
@@ -77,56 +76,69 @@ namespace VvvfSimulator.Data.TrainAudio
                 // gear harmonic instead of normalizing every VVVF track to a loud fixed level.
                 double vvvfTargetRms = Math.Clamp(gearReferenceRms * 1.5, 0.005, 0.025);
 
+                if (trainData.GearSound.Count > 0)
+                    RenderRunTrack(Path.Combine(staging, "Run0.wav"), trainData.GearSound, options);
+
                 for (int i = 0; i < tracks.Count; i++)
                 {
                     string wav = Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav");
-                    if (tracks[i].Gear != null)
-                        RenderGearTrack(wav, tracks[i].Gear!, options.ReferenceFrequencyHz);
-                    else
-                        RenderPatternTrack(wav, vvvfData, trainData, tracks[i].Pattern!, tracks[i].IsBrake,
-                            options.ReferenceFrequencyHz, vvvfTargetRms);
+                    RenderPatternTrack(wav, vvvfData, trainData, tracks[i].Pattern!, tracks[i].IsBrake,
+                        options.ReferenceFrequencyHz, vvvfTargetRms);
                 }
 
                 foreach (string target in new[] { "BVE5", "BVE6" })
                 {
                     string targetRoot = Path.Combine(fullRoot, target);
                     string motorDir = Path.Combine(targetRoot, "MotorNoise");
-                    Directory.CreateDirectory(motorDir);
+                    if (trainData.GearSound.Count > 0)
+                        File.Copy(Path.Combine(staging, "Run0.wav"), Path.Combine(targetRoot, "Run0.wav"), true);
 
-                    for (int i = 0; i < tracks.Count; i++)
-                        File.Copy(Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"),
-                            Path.Combine(motorDir, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"), true);
+                    if (tracks.Count > 0)
+                    {
+                        Directory.CreateDirectory(motorDir);
+                        for (int i = 0; i < tracks.Count; i++)
+                            File.Copy(Path.Combine(staging, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"),
+                                Path.Combine(motorDir, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav"), true);
 
-                    WriteTable(Path.Combine(motorDir, "PowerFreq.csv"), tracks, vvvfData, options, false, true);
-                    WriteTable(Path.Combine(motorDir, "PowerVol.csv"), tracks, vvvfData, options, false, false);
-                    WriteTable(Path.Combine(motorDir, "BrakeFreq.csv"), tracks, vvvfData, options, true, true);
-                    WriteTable(Path.Combine(motorDir, "BrakeVol.csv"), tracks, vvvfData, options, true, false);
+                        WriteTable(Path.Combine(motorDir, "PowerFreq.csv"), tracks, vvvfData, options, false, true);
+                        WriteTable(Path.Combine(motorDir, "PowerVol.csv"), tracks, vvvfData, options, false, false);
+                        WriteTable(Path.Combine(motorDir, "BrakeFreq.csv"), tracks, vvvfData, options, true, true);
+                        WriteTable(Path.Combine(motorDir, "BrakeVol.csv"), tracks, vvvfData, options, true, false);
 
-                    File.WriteAllText(Path.Combine(motorDir, "MotorNoise.txt"),
-                        "[Power]\r\nVolume = PowerVol.csv\r\nFrequency = PowerFreq.csv\r\n\r\n" +
-                        "[Brake]\r\nVolume = BrakeVol.csv\r\nFrequency = BrakeFreq.csv\r\n", new UTF8Encoding(false));
+                        File.WriteAllText(Path.Combine(motorDir, "MotorNoise.txt"),
+                            "[Power]\r\nVolume = PowerVol.csv\r\nFrequency = PowerFreq.csv\r\n\r\n" +
+                            "[Brake]\r\nVolume = BrakeVol.csv\r\nFrequency = BrakeFreq.csv\r\n", new UTF8Encoding(false));
+                    }
 
-                    var sound = new StringBuilder().AppendLine("[Motor]");
-                    for (int i = 0; i < tracks.Count; i++)
-                        sound.Append(i.ToString(CultureInfo.InvariantCulture)).Append(" = MotorNoise\\Motor")
-                            .Append(i.ToString(CultureInfo.InvariantCulture)).AppendLine(".wav");
+                    var sound = new StringBuilder();
+                    if (trainData.GearSound.Count > 0)
+                        sound.AppendLine("[Run]").AppendLine("0 = Run0.wav").AppendLine();
+                    if (tracks.Count > 0)
+                    {
+                        sound.AppendLine("[Motor]");
+                        for (int i = 0; i < tracks.Count; i++)
+                            sound.Append(i.ToString(CultureInfo.InvariantCulture)).Append(" = MotorNoise\\Motor")
+                                .Append(i.ToString(CultureInfo.InvariantCulture)).AppendLine(".wav");
+                    }
                     File.WriteAllText(Path.Combine(targetRoot, "Sound.txt"), sound.ToString(), new UTF8Encoding(false));
 
-                    File.WriteAllText(Path.Combine(targetRoot, "Vehicle_Integration.txt"),
-                        "Sound = Sound.txt\r\nMotorNoise = MotorNoise\\MotorNoise.txt\r\n" +
-                        "Merge these entries into the existing vehicle file; retain its other settings.\r\n",
-                        new UTF8Encoding(false));
+                    string integration = "Sound = Sound.txt\r\n";
+                    if (tracks.Count > 0) integration += "MotorNoise = MotorNoise\\MotorNoise.txt\r\n";
+                    integration += "Merge these entries into the existing vehicle file; retain its other settings.\r\n";
+                    File.WriteAllText(Path.Combine(targetRoot, "Vehicle_Integration.txt"), integration, new UTF8Encoding(false));
 
-                    ValidateExport(targetRoot, tracks.Count);
+                    ValidateExport(targetRoot, tracks.Count, trainData.GearSound.Count > 0);
                     File.WriteAllText(Path.Combine(targetRoot, "README.txt"),
-                        "BVE " + target + " motor-noise export\r\n" +
-                        "MotorNoise contains one WAV per gear harmonic and per configured VVVF pulse pattern.\r\n" +
+                        "BVE " + target + " separated running and motor sound export\r\n" +
+                        "Run0.wav combines all configured gear harmonics and is assigned to [Run] index 0.\r\n" +
+                        "The route must select Run sound index 0 for track sections where the gear sound should play.\r\n" +
+                        "MotorNoise contains one WAV per configured VVVF pulse pattern only.\r\n" +
                         "Each WAV plays its normal sample followed by the exact reversed sample in the same file.\r\n" +
                         "Power tables use AcceleratePattern; Brake tables use BrakingPattern.\r\n" +
-                        "The WAV samples are rendered at the configured reference electrical frequency.\r\n" +
-                        "Gear and synchronous-pattern pitch follows the electrical-frequency-to-speed mapping.\r\n" +
+                        "The Run sample is rendered at 90 km/h; BVE scales its pitch with train speed.\r\n" +
+                        "Motor samples are rendered at the configured reference electrical frequency.\r\n" +
                         "Asynchronous-pattern pitch follows its configured carrier frequency.\r\n" +
-                        "Review the generated tables and validate them in the target BVE version before distribution.\r\n",
+                        "Review route Run-index selection and validate both sound systems in the target BVE version before distribution.\r\n",
                         new UTF8Encoding(false));
                 }
 
@@ -137,18 +149,25 @@ namespace VvvfSimulator.Data.TrainAudio
                         generatedUtc = DateTime.UtcNow,
                         calibration = options,
                         trackCount = tracks.Count,
+                        runTrack = trainData.GearSound.Count > 0 ? new
+                        {
+                            file = "Run0.wav",
+                            category = "gear",
+                            gearHarmonicCount = trainData.GearSound.Count,
+                            referenceSpeedKmh = 90.0
+                        } : null,
                         tracks = tracks.Select((track, index) => new
                         {
                             index,
                             file = "Motor" + index.ToString(CultureInfo.InvariantCulture) + ".wav",
                             track.Label,
-                            category = track.Gear != null ? "gear" : track.IsAsync ? "asynchronous" : "synchronous-pulse",
-                            side = track.Gear != null ? "both" : track.IsBrake ? "brake" : "power"
+                            category = track.IsAsync ? "asynchronous" : "synchronous-pulse",
+                            side = track.IsBrake ? "brake" : "power"
                         }).ToArray(),
                         notes = new[]
                         {
-                            "Gear WAVs are generated from the configured TrainAudio harmonic model.",
-                            "VVVF WAVs are rendered independently from each configured acceleration/braking pulse pattern.",
+                            "Run0.wav combines all configured TrainAudio gear harmonics and is route-selected through [Run] index 0.",
+                            "VVVF WAVs are rendered independently from each configured acceleration/braking pulse pattern and assigned only to [Motor].",
                             "Every WAV contains forward audio followed by its exact reverse for cyclic playback.",
                             "The BVE speed curves use wheel diameter, gear ratio and pole-pair count.",
                             "Free-run-only transitions and simulator-specific audio balance still require in-simulator review."
@@ -161,12 +180,24 @@ namespace VvvfSimulator.Data.TrainAudio
             }
         }
 
-        private static void RenderGearTrack(string path, Struct.HarmonicData harmonic, double referenceHz)
+        private static void RenderRunTrack(string path, IReadOnlyList<Struct.HarmonicData> harmonics,
+            ExportOptions options)
         {
-            double amplitude = GetGearAmplitude(harmonic, referenceHz);
-            double frequency = harmonic.Harmonic * referenceHz;
+            // BVE Run sounds are pitch-scaled by speed and conventionally sampled at 90 km/h.
+            double electricalHz = (90.0 / 3.6) / (Math.PI * options.WheelDiameterMetres) *
+                options.GearRatio * options.PolePairs;
             WriteForwardReversePcm16(path, SampleRate, SampleRate / 2, i =>
-                amplitude * Math.Sin(2 * Math.PI * frequency * i / SampleRate));
+            {
+                double time = (double)i / SampleRate;
+                double sample = 0;
+                foreach (var harmonic in harmonics)
+                {
+                    double amplitude = GetGearAmplitude(harmonic, electricalHz);
+                    double frequency = harmonic.Harmonic * electricalHz;
+                    sample += amplitude * Math.Sin(2 * Math.PI * frequency * time);
+                }
+                return Math.Clamp(sample, -0.95, 0.95);
+            });
         }
 
         private static void RenderPatternTrack(string path, VvvfSimulator.Data.Vvvf.Struct sourceVvvf,
@@ -325,11 +356,7 @@ namespace VvvfSimulator.Data.TrainAudio
                 {
                     Track track = tracks[index];
                     double value;
-                    if (track.Gear != null)
-                        value = frequency
-                            ? (speed <= 0 ? 1.0 : electricalHz / options.ReferenceFrequencyHz)
-                            : (speed <= 0 ? 0.0 : GetGearAmplitude(track.Gear, electricalHz));
-                    else if (track.IsBrake != brake)
+                    if (track.IsBrake != brake)
                         value = frequency ? 1.0 : 0.0;
                     else if (track.Pattern == null)
                         value = 0;
@@ -443,15 +470,26 @@ namespace VvvfSimulator.Data.TrainAudio
             }
         }
 
-        private static void ValidateExport(string root, int trackCount)
+        private static void ValidateExport(string root, int trackCount, bool hasRunTrack)
         {
+            string sound = File.ReadAllText(Path.Combine(root, "Sound.txt"));
+            if (hasRunTrack)
+            {
+                string runWav = Path.Combine(root, "Run0.wav");
+                if (!File.Exists(runWav) || new FileInfo(runWav).Length <= 44 ||
+                    !sound.Contains("[Run]", StringComparison.Ordinal) ||
+                    !sound.Contains("0 = Run0.wav", StringComparison.Ordinal))
+                    throw new InvalidDataException("[Run] のRun0.wav参照が不足または不正です。");
+            }
+
+            if (trackCount == 0) return;
             string motorDir = Path.Combine(root, "MotorNoise");
             string definition = File.ReadAllText(Path.Combine(motorDir, "MotorNoise.txt"));
             if (!definition.Contains("[Power]", StringComparison.Ordinal) ||
-                !definition.Contains("[Brake]", StringComparison.Ordinal))
-                throw new InvalidDataException("MotorNoise.txtにPower/Brakeセクションがありません。");
+                !definition.Contains("[Brake]", StringComparison.Ordinal) ||
+                !sound.Contains("[Motor]", StringComparison.Ordinal))
+                throw new InvalidDataException("MotorNoise.txtまたはSound.txtにMotor設定がありません。");
 
-            string sound = File.ReadAllText(Path.Combine(root, "Sound.txt"));
             for (int i = 0; i < trackCount; i++)
             {
                 string wav = Path.Combine(motorDir, "Motor" + i.ToString(CultureInfo.InvariantCulture) + ".wav");
