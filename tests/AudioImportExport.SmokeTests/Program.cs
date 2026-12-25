@@ -124,10 +124,10 @@ try
         double gearRms = ReadPcm16Rms(Path.Combine(motor, "Motor0.wav"));
         double vvvfRms = ReadPcm16Rms(Path.Combine(motor, "Motor1.wav"));
         double rmsRatio = vvvfRms / Math.Max(1e-12, gearRms);
-        Require(rmsRatio >= 1.2 && rmsRatio <= 1.8,
-            version + " VVVF and gear RMS remain balanced (gear=" +
+        Require(rmsRatio >= 0.55 && rmsRatio <= 0.8,
+            version + " gear remains foreground while VVVF stays audible (gear=" +
             gearRms.ToString("G6", CultureInfo.InvariantCulture) + ", vvvf=" +
-            vvvfRms.ToString("G6", CultureInfo.InvariantCulture) + ", ratio=" +
+            vvvfRms.ToString("G6", CultureInfo.InvariantCulture) + ", vvvf/gear=" +
             rmsRatio.ToString("G6", CultureInfo.InvariantCulture) + ")");
 
         double boundarySpeed = 5.0 * 3.6 * Math.PI * 0.86 / (6.0 * 2.0);
