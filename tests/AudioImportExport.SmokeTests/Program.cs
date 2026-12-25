@@ -94,6 +94,7 @@ try
             using var trackStream = File.OpenRead(trackPath);
             using var trackReader = new BinaryReader(trackStream);
             Require(Encoding.ASCII.GetString(trackReader.ReadBytes(4)) == "RIFF", version + " WAV RIFF header " + i);
+            RequireForwardReversePcm16(trackPath, version + " forward/reverse track " + i);
         }
         Require(File.Exists(Path.Combine(motor, "MotorNoise.txt")), version + " motor-noise definition");
         Require(File.Exists(Path.Combine(versionRoot, "Sound.txt")), version + " motor WAV index mapping");
@@ -154,6 +155,20 @@ catch (Exception ex)
 finally
 {
     try { Directory.Delete(root, true); } catch { }
+}
+
+static void RequireForwardReversePcm16(string path, string label)
+{
+    using var stream = File.OpenRead(path);
+    using var reader = new BinaryReader(stream);
+    stream.Position = 44;
+    long sampleCount = (stream.Length - 44) / 2;
+    Require(sampleCount >= 2 && sampleCount % 2 == 0, label + " has an even two-part sample count");
+    long half = sampleCount / 2;
+    var forward = new short[checked((int)half)];
+    for (int i = 0; i < forward.Length; i++) forward[i] = reader.ReadInt16();
+    for (int i = forward.Length - 1; i >= 0; i--)
+        Require(reader.ReadInt16() == forward[i], label + " reverse half exactly mirrors forward half");
 }
 
 static double ReadPcm16Rms(string path)
