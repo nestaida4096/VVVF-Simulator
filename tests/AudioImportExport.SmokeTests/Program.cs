@@ -28,24 +28,64 @@ try
     Require(config.GearSound.All(h => h.Amplitude.EndValue >= 0 && h.Amplitude.EndValue <= 0.01 &&
         h.Amplitude.MaximumValue <= 0.01), "conservative auto gear amplitude ceiling");
 
+    var vvvf = new VvvfSimulator.Data.Vvvf.Struct();
+    var asyncPattern = new VvvfSimulator.Data.Vvvf.Struct.PulseControl
+    {
+        ControlFrequencyFrom = 0,
+        EnableNormal = true
+    };
+    asyncPattern.PulseMode.PulseType = VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse.PulseTypeName.ASYNC;
+    asyncPattern.AsyncModulationData.CarrierWaveData.Mode =
+        VvvfSimulator.Data.Vvvf.Struct.PulseControl.AsyncControl.CarrierFrequency.ValueMode.Const;
+    asyncPattern.AsyncModulationData.CarrierWaveData.Constant = 1200;
+    vvvf.AcceleratePattern.Add(asyncPattern);
+
+    var syncPattern = new VvvfSimulator.Data.Vvvf.Struct.PulseControl
+    {
+        ControlFrequencyFrom = 0,
+        EnableNormal = true
+    };
+    syncPattern.PulseMode.PulseType = VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse.PulseTypeName.SYNC;
+    vvvf.BrakingPattern.Add(syncPattern);
+
+    config.GearSound = [
+        new Struct.HarmonicData
+        {
+            Harmonic = 1,
+            Amplitude = new Struct.HarmonicData.HarmonicAmplitude
+            {
+                Start = 0, End = 100, StartValue = 0.01, EndValue = 0.01,
+                MinimumValue = 0, MaximumValue = 0.01
+            }
+        }
+    ];
+
     string output = Path.Combine(root, "export");
-    BveMotorNoiseExporter.Export(wav, output,
-        new BveMotorNoiseExporter.ExportOptions(0.86, 6.0, 2.0, 50.0, 100.0, 5.0));
+    BveMotorNoiseExporter.Export(vvvf, config,
+        output, new BveMotorNoiseExporter.ExportOptions(0.86, 6.0, 2.0, 50.0, 20.0, 5.0));
     foreach (string version in new[] { "BVE5", "BVE6" })
     {
-        string motor = Path.Combine(output, version, "MotorNoise");
-        Require(File.Exists(Path.Combine(motor, "Motor0.wav")), version + " copied WAV");
+        string versionRoot = Path.Combine(output, version);
+        string motor = Path.Combine(versionRoot, "MotorNoise");
+        for (int i = 0; i < 3; i++)
+            Require(File.Exists(Path.Combine(motor, "Motor" + i + ".wav")), version + " generated track " + i);
         Require(File.Exists(Path.Combine(motor, "MotorNoise.txt")), version + " motor-noise definition");
+        Require(File.Exists(Path.Combine(versionRoot, "Sound.txt")), version + " motor WAV index mapping");
         string freq = File.ReadAllText(Path.Combine(motor, "PowerFreq.csv"));
-        string vol = File.ReadAllText(Path.Combine(motor, "PowerVol.csv"));
+        string powerVol = File.ReadAllText(Path.Combine(motor, "PowerVol.csv"));
+        string brakeVol = File.ReadAllText(Path.Combine(motor, "BrakeVol.csv"));
         Require(freq.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " frequency table header");
-        Require(vol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " volume table header");
-        Require(vol.Contains(Environment.NewLine + "0,0", StringComparison.Ordinal), version + " explicit standstill mute");
-        Require(File.Exists(Path.Combine(output, version, "Vehicle_MotorNoise_Line.txt")), version + " vehicle integration hint");
-        Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
+        Require(powerVol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " power volume table header");
+        Require(brakeVol.StartsWith("Bvets Motor Noise Table 1.00", StringComparison.Ordinal), version + " brake volume table header");
+        Require(powerVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
+            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " power table has all tracks");
+        Require(brakeVol.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).All(line =>
+            line.StartsWith("Bvets", StringComparison.Ordinal) || line.Split(',').Length == 4), version + " brake table has all tracks");
+        Require(File.Exists(Path.Combine(versionRoot, "Vehicle_Integration.txt")), version + " vehicle integration hint");
     }
+    Require(File.Exists(Path.Combine(output, "manifest.json")), "export manifest");
 
-    Console.WriteLine("PASS: WAV metadata, FFT peak detection, harmonic candidate conversion, and BVE5/BVE6 export.");
+    Console.WriteLine("PASS: WAV metadata, FFT peak detection, conservative gear candidates, and pattern-based BVE5/BVE6 tracks.");
 }
 catch (Exception ex)
 {
