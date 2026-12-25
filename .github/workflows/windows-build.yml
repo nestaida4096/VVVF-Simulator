@@ -36,13 +36,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $publishDir = Join-Path $PWD 'artifacts/VVVF-Simulator-win-x64'
-          $candidates = @(Get-ChildItem -Path 'AudioFilter' -Filter 'AudioFilter.dll' -Recurse -File | Where-Object { $_.FullName -match '[\\/](x64|Release)[\\/]' })
-          if ($candidates.Count -eq 0) {
-            Write-Error 'AudioFilter.dll was not produced by the x64 Release native project. Search results:'
-            Get-ChildItem -Path 'AudioFilter' -Filter '*.dll' -Recurse -File | Select-Object -ExpandProperty FullName
-            exit 1
+          $nativeDllPath = Join-Path $PWD 'x64/Release/AudioFilter.dll'
+          if (-not (Test-Path -LiteralPath $nativeDllPath -PathType Leaf)) {
+            Write-Host 'Expected native output was not found. DLL inventory:'
+            Get-ChildItem -Path $PWD -Filter '*.dll' -Recurse -File |
+              Where-Object { $_.FullName -notmatch '[\\/]artifacts[\\/]' } |
+              Select-Object -ExpandProperty FullName
+            throw "AudioFilter.dll was not produced at expected x64 Release path: $nativeDllPath"
           }
-          $nativeDll = $candidates | Sort-Object Length -Descending | Select-Object -First 1
+          $nativeDll = Get-Item -LiteralPath $nativeDllPath
           Copy-Item -LiteralPath $nativeDll.FullName -Destination (Join-Path $publishDir 'AudioFilter.dll') -Force
           $staged = Get-Item (Join-Path $publishDir 'AudioFilter.dll')
           if ($staged.Length -le 0) { throw 'Staged AudioFilter.dll is empty.' }
