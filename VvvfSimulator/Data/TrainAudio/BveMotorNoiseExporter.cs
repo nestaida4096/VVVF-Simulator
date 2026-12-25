@@ -6,8 +6,8 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using static VvvfSimulator.Vvvf.Model.Struct;
-using static VvvfSimulator.Data.Vvvf.Struct.PulseControl;
-using static VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse;
+using PulseControl = VvvfSimulator.Data.Vvvf.Struct.PulseControl;
+using PulseTypeName = VvvfSimulator.Data.Vvvf.Struct.PulseControl.Pulse.PulseTypeName;
 
 namespace VvvfSimulator.Data.TrainAudio
 {
