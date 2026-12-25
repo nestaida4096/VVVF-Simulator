@@ -1,3 +1,6 @@
+using System;
+using System.IO;
+using System.Linq;
 using System.Globalization;
 using System.Text;
 using VvvfSimulator.Data.TrainAudio;
