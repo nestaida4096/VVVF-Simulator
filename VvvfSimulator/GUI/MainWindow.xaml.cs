@@ -781,6 +781,11 @@ namespace VvvfSimulator
             if (tag == null) return;
             string? tag_str = tag.ToString();
             if (tag_str == null) return;
+            if (tag_str.Equals("Audio_BVE5_6", StringComparison.Ordinal))
+            {
+                new GUI.TrainAudio.BveExportWindow(this).ShowDialog();
+                return;
+            }
             string[] command = tag_str.Split("_");
             SolveCommand(command);
             SystemSounds.Beep.Play();
