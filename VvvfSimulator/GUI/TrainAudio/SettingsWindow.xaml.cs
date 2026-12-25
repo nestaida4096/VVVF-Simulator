@@ -132,6 +132,11 @@ namespace VvvfSimulator.GUI.TrainAudio
                     SaveYaml(Data.TrainAudio.Manager.LoadPath, false);
             }
         }
+        private void AudioImportExport_Menu_Click(object sender, RoutedEventArgs e)
+        {
+            new AudioImportExportWindow(this).ShowDialog();
+        }
+
         private void Mixer_Menu_Click(object sender, RoutedEventArgs e)
         {
             MenuItem btn = (MenuItem)sender;
